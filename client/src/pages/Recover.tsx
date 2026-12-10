@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Loader2 } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
@@ -83,6 +84,46 @@ export function ResetPassword() {
               <ErrorNote message={error} />
               <button className="btn-pop w-full" disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}Guardar contraseña</button>
             </form>
+          )}
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+/** Abre el enlace del correo de verificación (funciona aunque se abra en otro dispositivo). */
+export function VerifyEmail() {
+  const [state, setState] = useState<"busy" | "ok" | "error">("busy");
+  const [error, setError] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const started = useRef(false);
+  useEffect(() => {
+    // El enlace sirve una sola vez: no repetir la petición si React vuelve a montar el efecto.
+    if (started.current) return;
+    started.current = true;
+    const token = new URLSearchParams(window.location.search).get("token") || "";
+    api("POST", "/api/auth/verify", { token })
+      .then(() => { setState("ok"); void qc.invalidateQueries({ queryKey: ["me"] }); })
+      .catch((e) => { setState("error"); setError(errMsg(e)); });
+  }, [qc]);
+  return (
+    <Page>
+      <div className="mx-auto max-w-md">
+        <div className="frame p-6 shadow-hard">
+          <h1 className="font-display text-4xl tracking-wide">Confirma tu correo</h1>
+          {state === "busy" && <p className="mt-3 flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Confirmando…</p>}
+          {state === "ok" && (
+            <>
+              <p role="status" className="mt-3 rounded-lg border-2 border-ink bg-mint/40 px-3 py-2 text-sm font-semibold">¡Listo! Tu correo está confirmado. Ya puedes crear historietas con IA y descargar tus PDF.</p>
+              <Link href="/generar" className="btn-pop mt-4 w-full">Crear mi historieta</Link>
+            </>
+          )}
+          {state === "error" && (
+            <>
+              <div className="mt-3"><ErrorNote message={error} /></div>
+              <p className="mt-3 text-sm">Entra a tu cuenta y pulsa «Reenviar enlace» en el aviso amarillo para recibir uno nuevo.</p>
+              <Link href="/login" className="btn-sun mt-4 w-full">Entrar</Link>
+            </>
           )}
         </div>
       </div>

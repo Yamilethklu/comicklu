@@ -3,6 +3,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { comics, panels, renders, assets } from "../../shared/schema";
 import { requireAuth } from "../auth";
+import { requireVerifiedEmail } from "../verification";
 import { z } from "zod";
 import { consume, reserveVideoExport } from "../usage";
 import { renderComicVideo } from "../video";
@@ -69,7 +70,7 @@ export function startRenderWorker() {
  * Es el camino que funciona en Vercel: el servidor solo controla el cupo, sin render ni costos nuevos.
  * `key` identifica un intento: si la grabación falla y se reintenta con la misma clave no se descuenta otra vez.
  */
-videoRouter.post("/video/reserve", async (req, res) => {
+videoRouter.post("/video/reserve", requireVerifiedEmail, async (req, res) => {
   const b = z.object({
     key: z.string().regex(/^[A-Za-z0-9_-]{16,62}$/, "Clave de exportación inválida."),
     source: z.enum(["studio", "generator"]),

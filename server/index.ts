@@ -153,7 +153,12 @@ export async function createApp(options: { serverless?: boolean } = {}) {
     try {
       await pool.query("SELECT 1");
       await pool.query("SELECT 1 FROM public.session LIMIT 0");
-      checks.database = { ok: true };
+      // Migraciones manuales en producción: decir cuáles faltan (solo nombres de tablas, nada sensible).
+      const expected = ["pdf_exports", "email_verifications", "signup_attempts"];
+      const { rows } = await pool.query<{ t: string; present: boolean }>(
+        "SELECT t, to_regclass('public.' || t) IS NOT NULL AS present FROM unnest($1::text[]) AS t", [expected]);
+      const missing = rows.filter((r) => !r.present).map((r) => r.t);
+      checks.database = missing.length ? { ok: true, detail: `faltan migraciones: ${missing.join(", ")} (ejecuta npm run db:migrate)` } : { ok: true };
     } catch (e) {
       log("error", "Database health check failed", { code: (e as NodeJS.ErrnoException).code ?? "UNKNOWN" });
       checks.database = { ok: false, detail: "no disponible o migraciones incompletas" };

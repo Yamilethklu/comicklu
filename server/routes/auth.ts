@@ -14,6 +14,7 @@ import { deleteMedia } from "../files";
 import { PLANS } from "../../shared/plans";
 import { referenceImageEnabled } from "../ai";
 import { effectivePlan, getUsage, comicCount } from "../usage";
+import { confirmVerification, isDisposableEmail, isEmailVerified, sendVerification, signupAllowed, verificationEnabled } from "../verification";
 
 export const authRouter = Router();
 
@@ -44,8 +45,12 @@ const tokenFor = (req: Express.Request & { sessionID: string; get(h: string): st
 
 authRouter.post("/register", limiter, async (req, res) => {
   const body = registerBody.parse(req.body);
+  if (isDisposableEmail(body.email)) return res.status(400).json({ message: "Usa un correo permanente (no se admiten correos temporales)." });
   const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email));
   if (exists) return res.status(409).json({ message: "Ya existe una cuenta con ese correo" });
+  if (!(await signupAllowed(req.ip))) {
+    return res.status(429).json({ message: "Se crearon demasiadas cuentas desde esta conexión hoy. Inténtalo mañana o entra con tu cuenta existente." });
+  }
   const [user] = await db.insert(users).values({
     email: body.email,
     name: body.name,
@@ -58,7 +63,9 @@ authRouter.post("/register", limiter, async (req, res) => {
   });
   if (!user) return res.status(409).json({ message: "Ya existe una cuenta con ese correo" });
   await startSession(req, user.id);
-  res.status(201).json({ user: publicUser(user), ...tokenFor(req) });
+  // El correo no bloquea el registro: si falla el envío, la persona puede pedir otro enlace.
+  await sendVerification(user).catch((e) => console.error("[auth] verificación:", (e as Error).message));
+  res.status(201).json({ user: { ...publicUser(user), emailVerified: !verificationEnabled() }, ...tokenFor(req) });
 });
 
 authRouter.post("/login", limiter, async (req, res) => {
@@ -83,7 +90,7 @@ authRouter.get("/me", async (req, res) => {
   if (!req.user) return res.json({ user: null });
   const plan = effectivePlan(req.user);
   res.json({
-    user: publicUser(req.user),
+    user: { ...publicUser(req.user), emailVerified: await isEmailVerified(req.user) },
     effectivePlan: plan,
     limits: req.user.role === "admin" ? { comics: Number.MAX_SAFE_INTEGER, panelsPerComic: Number.MAX_SAFE_INTEGER, monthly: { image: Number.MAX_SAFE_INTEGER, story: Number.MAX_SAFE_INTEGER, voice: Number.MAX_SAFE_INTEGER, video: Number.MAX_SAFE_INTEGER, pdf: Number.MAX_SAFE_INTEGER } } : PLANS[plan].limits,
     usage: await getUsage(req.user.id),
@@ -110,13 +117,30 @@ authRouter.post("/forgot", limiter, async (req, res) => {
     await db.delete(passwordResets).where(eq(passwordResets.userId, user.id));
     await db.insert(passwordResets).values({ userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 60 * 60 * 1000) });
     try {
-      await sendMail(user.email, "Restablece tu contraseña de Panelforge",
+      await sendMail(user.email, "Restablece tu contraseña de ComicKlu",
         `Hola ${user.name.split(" ")[0]},\n\nPara elegir una contraseña nueva abre este enlace (vale 1 hora):\n${env.appUrl}/restablecer?token=${token}\n\nSi no lo pediste tú, ignora este mensaje.`);
     } catch (e) {
       console.error("[auth] no se pudo enviar el correo:", (e as Error).message);
     }
   }
   // Misma respuesta exista o no la cuenta, para no revelar quién está registrado.
+  res.json({ ok: true });
+});
+
+/** Confirma el correo con el enlace recibido (no requiere sesión: puede abrirse en otro dispositivo). */
+authRouter.post("/verify", limiter, async (req, res) => {
+  const { token } = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/, "Enlace no válido") }).parse(req.body);
+  const userId = await confirmVerification(token);
+  if (!userId) return res.status(400).json({ message: "El enlace no es válido o ya venció. Pide uno nuevo desde tu cuenta." });
+  res.json({ ok: true });
+});
+
+/** Reenvía el enlace de verificación (como máximo uno por minuto). */
+authRouter.post("/verify/resend", limiter, requireAuth, async (req, res) => {
+  if (!verificationEnabled()) return res.status(503).json({ message: "El envío de correos no está configurado en este servidor." });
+  if (await isEmailVerified(req.user!)) return res.json({ ok: true, already: true });
+  const sent = await sendVerification(req.user!);
+  if (!sent) return res.status(429).json({ message: "Ya te enviamos un enlace hace un momento. Espera un minuto y revisa también la carpeta de spam." });
   res.json({ ok: true });
 });
 

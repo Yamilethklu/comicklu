@@ -5,6 +5,7 @@ import rateLimit from "express-rate-limit";
 import { db } from "../db";
 import { assets, comics, type User } from "../../shared/schema";
 import { requireAuth } from "../auth";
+import { requireVerifiedEmail } from "../verification";
 import { aiEnabled } from "../env";
 import { generateImage, generateImageWithReference, referenceImageEnabled, generateJson, generateVoice, type VoiceName } from "../ai";
 import { consume, currentMonth, effectivePlan, once } from "../usage";
@@ -16,6 +17,8 @@ import { normalizeBookPlan, bookPlanSystemPrompt, MAX_SCENE_PANELS } from "../bo
 
 export const aiRouter = Router();
 aiRouter.use(requireAuth);
+// Guion, imágenes, viñetas y voz consumen IA: exigen correo confirmado (freno a cuentas falsas).
+aiRouter.use(requireVerifiedEmail);
 aiRouter.use(rateLimit({
   windowMs: 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => req.user?.id ?? "anon", // por usuario, no por IP (redes compartidas / móviles)

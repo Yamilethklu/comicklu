@@ -8,6 +8,7 @@ import { requireAuth, publicUser } from "../auth";
 import { env, stripeEnabled, checkoutEnabled } from "../env";
 import { getStripe, priceFor, ensureCustomer, applySubscription, syncCustomer } from "../stripe";
 import { refreshUser, reservePdfExport } from "../usage";
+import { requireVerifiedEmail } from "../verification";
 import { recordCreditPayment } from "./credits";
 
 export const billingRouter = Router();
@@ -40,7 +41,7 @@ const pdfComicId = z.coerce.number().int().positive();
  * de exportación: si el navegador falla y reintenta con la misma clave no se descuenta otra vez.
  * Vista previa y JSON no pasan por aquí. Nunca se cobran excedentes automáticamente.
  */
-billingRouter.post("/pdf/reserve", requireAuth, async (req, res) => {
+billingRouter.post("/pdf/reserve", requireAuth, requireVerifiedEmail, async (req, res) => {
   const b = z.object({
     key: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/, "Clave de exportación inválida."),
     source: z.enum(["studio", "generator"]),

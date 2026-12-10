@@ -228,3 +228,20 @@ export const siteFeedback = pgTable("site_feedback", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [index("site_feedback_status_idx").on(t.status, t.createdAt), index("site_feedback_user_idx").on(t.userId)]);
+
+/** Verificación de correo (migración 0012). Sin fila = cuenta nueva aún no verificada. */
+export const emailVerifications = pgTable("email_verifications", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  verifiedAt: timestamp("verified_at"),
+  tokenHash: text("token_hash").unique(),
+  tokenExpiresAt: timestamp("token_expires_at"),
+  sentAt: timestamp("sent_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/** Registros por IP (hash con sal), para frenar la creación masiva de cuentas Gratis. */
+export const signupAttempts = pgTable("signup_attempts", {
+  id: serial("id").primaryKey(),
+  ipHash: varchar("ip_hash", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("signup_attempts_ip_time_idx").on(t.ipHash, t.createdAt)]);
