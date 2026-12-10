@@ -7,6 +7,10 @@ import { App as CapApp } from "@capacitor/app";
 import { api } from "./lib/api";
 import { isNative } from "./lib/native";
 import { registerSW } from "./lib/sw";
+import { installDomGuard } from "./lib/domGuard";
+
+// Antes de montar React: evita que un traductor o extensión del navegador tumbe la app.
+installDomGuard();
 
 const queryClient = new QueryClient({
   defaultOptions: {

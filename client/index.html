@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" translate="no">
   <head>
     <meta charset="UTF-8" />
+    <!-- La app ya está en español; la traducción automática altera el DOM y rompe React. -->
+    <meta name="google" content="notranslate" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ComicKlu — Crea cómics, manga y anime con IA</title>
     <meta name="description" content="Crea y comparte historietas con guiones e imágenes IA. Lee todas las páginas y descarga tu libro en PDF tras una compra individual." />
@@ -20,7 +22,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root" class="notranslate"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
