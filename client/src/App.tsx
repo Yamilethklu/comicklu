@@ -18,6 +18,11 @@ import Pricing from "@/pages/Pricing";
 import Account from "@/pages/Account";
 import { ForgotPassword, ResetPassword, VerifyEmail } from "@/pages/Recover";
 import NotFound from "@/pages/NotFound";
+import { ConsentGate } from "@/components/Consent";
+const Privacidad = lazy(() => import("@/pages/Legal").then((m) => ({ default: m.Privacidad })));
+const Terminos = lazy(() => import("@/pages/Legal").then((m) => ({ default: m.Terminos })));
+const Normas = lazy(() => import("@/pages/Legal").then((m) => ({ default: m.Normas })));
+const Soporte = lazy(() => import("@/pages/Legal").then((m) => ({ default: m.Soporte })));
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { lazy, Suspense, type ReactNode, useState, useEffect } from "react";
 import { getSavedTheme, applyTheme } from "@/lib/theme";
@@ -26,7 +31,7 @@ function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useMe();
   if (loading) return <div className="grid min-h-screen place-items-center"><Loader2 className="h-8 w-8 animate-spin" aria-label="Cargando" /></div>;
   if (!user) return <Redirect to="/login" />;
-  return <>{children}</>;
+  return <>{children}<ConsentGate /></>;
 }
 
 export default function App() {
@@ -53,6 +58,13 @@ export default function App() {
           <Route path="/explorar" component={Explorar} />
           <Route path="/precios" component={Pricing} />
           <Route path="/opiniones" component={Opiniones} />
+          <Route path="/privacidad" component={Privacidad} />
+          <Route path="/terminos" component={Terminos} />
+          <Route path="/normas" component={Normas} />
+          <Route path="/soporte" component={Soporte} />
+          <Route path="/privacy"><Redirect to="/privacidad" /></Route>
+          <Route path="/terms"><Redirect to="/terminos" /></Route>
+          <Route path="/support"><Redirect to="/soporte" /></Route>
           <Route path="/admin"><Protected><Administracion /></Protected></Route>
           <Route path="/pricing"><Redirect to="/precios" /></Route>
           <Route path="/creador/:userId"><Creador /></Route>

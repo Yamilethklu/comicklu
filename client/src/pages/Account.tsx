@@ -200,6 +200,8 @@ export default function Account() {
           </form>
         </section>
 
+        <PrivacySection aiGranted={!me?.consent?.needsAiConsent} onChanged={() => refetch()} />
+
         <section className="frame p-6" aria-labelledby="borrar">
           <h2 id="borrar" className="text-xl font-extrabold">Borrar mi cuenta</h2>
           <p className="mt-1 text-sm text-ink/70">Elimina tu cuenta, tus cómics y tus archivos de forma permanente.{liveSub && " Tu suscripción activa se cancelará de inmediato."}</p>
@@ -221,6 +223,71 @@ export default function Account() {
         </section>
       </div>
     </Page>
+  );
+}
+
+/** Privacidad: permiso de IA, descarga de datos (ARCO/portabilidad) y usuarios bloqueados. */
+function PrivacySection({ aiGranted, onChanged }: { aiGranted: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const blocks = useQuery({ queryKey: ["blocks"], queryFn: () => api<Array<{ id: string; name: string; blockedAt: string }>>("GET", "/api/social/blocks") });
+
+  const toggleAi = async () => {
+    setBusy("ai"); setMsg(null);
+    try {
+      await api("POST", "/api/auth/ai-consent", { granted: !aiGranted });
+      onChanged();
+      setMsg({ ok: true, text: aiGranted ? "Permiso de IA retirado. No enviaremos tus textos ni imágenes a proveedores de IA." : "Permiso de IA concedido." });
+    } catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(null); }
+  };
+  const exportData = async () => {
+    setBusy("export"); setMsg(null);
+    try {
+      const data = await api("GET", "/api/auth/export");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = `comicklu-mis-datos-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setMsg({ ok: true, text: "Descarga lista: un archivo JSON con tu cuenta, cómics, consumo y actividad." });
+    } catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(null); }
+  };
+  const unblock = async (id: string) => {
+    setBusy(id);
+    try { await api("DELETE", `/api/social/block/${id}`); await blocks.refetch(); } catch (e) { setMsg({ ok: false, text: errMsg(e) }); } finally { setBusy(null); }
+  };
+
+  return (
+    <section className="frame p-6" aria-labelledby="privacidad">
+      <h2 id="privacidad" className="text-xl font-extrabold">Privacidad y mis datos</h2>
+      <div className="mt-3 space-y-4 text-sm">
+        <div>
+          <p className="font-bold">Permiso de IA: {aiGranted ? "concedido" : "no concedido"}</p>
+          <p className="text-ink/70">Para generar con IA enviamos tus ideas, textos e imágenes de referencia a proveedores de IA (sin tu nombre ni tu correo). <Link href="/privacidad" className="underline">Más información</Link>.</p>
+          <button className="btn-ghost mt-2" onClick={toggleAi} disabled={busy === "ai"}>{aiGranted ? "Retirar permiso" : "Dar permiso"}</button>
+        </div>
+        <div>
+          <p className="font-bold">Mis datos</p>
+          <p className="text-ink/70">Descarga una copia de los datos personales de tu cuenta.</p>
+          <button className="btn-ghost mt-2" onClick={exportData} disabled={busy === "export"}>{busy === "export" && <Loader2 className="h-4 w-4 animate-spin" />}Descargar mis datos</button>
+        </div>
+        <div>
+          <p className="font-bold">Usuarios bloqueados</p>
+          {blocks.data?.length ? (
+            <ul className="mt-1 space-y-1">
+              {blocks.data.map((b) => (
+                <li key={b.id} className="flex items-center justify-between gap-2 rounded border-2 border-ink/15 px-2 py-1">
+                  <span className="truncate">{b.name}</span>
+                  <button className="text-xs font-bold underline" onClick={() => unblock(b.id)} disabled={busy === b.id}>Desbloquear</button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-ink/70">No has bloqueado a nadie.</p>}
+        </div>
+        <p className="text-ink/70"><Link href="/privacidad" className="underline">Aviso de privacidad</Link> · <Link href="/terminos" className="underline">Términos</Link> · <Link href="/normas" className="underline">Normas</Link> · <Link href="/soporte" className="underline">Soporte</Link></p>
+        {msg && <p role={msg.ok ? "status" : "alert"} className={`rounded-lg border-2 border-ink px-3 py-2 font-semibold ${msg.ok ? "bg-mint/40" : "bg-pop/15"}`}>{msg.text}</p>}
+      </div>
+    </section>
   );
 }
 

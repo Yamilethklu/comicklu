@@ -8,6 +8,9 @@ import { Page, ErrorNote } from "@/components/Layout";
 import { SkeletonCard } from "@/components/Skeleton";
 import { Link } from "wouter";
 import type { CreatorProfile } from "@/lib/types";
+import { ReportButton } from "@/components/Report";
+import { useMe } from "@/lib/hooks";
+import { useLocation } from "wouter";
 
 export default function Creador() {
   const params = useParams<{ userId: string }>();
@@ -21,6 +24,20 @@ export default function Creador() {
   });
 
   const [following, setFollowing] = useState<boolean | null>(null);
+  const { user: me } = useMe();
+  const [, nav] = useLocation();
+  useEffect(() => { if (profile) setFollowing(profile.followingByMe); }, [profile]);
+
+  const block = useCallback(async () => {
+    if (!confirm("¿Bloquear a este creador? Dejarás de ver sus cómics y no podrá seguirte ni interactuar contigo. Puedes desbloquearlo en Cuenta.")) return;
+    try {
+      await api("POST", `/api/social/block/${userId}`);
+      show({ type: "success", title: "Creador bloqueado" });
+      nav("/explorar");
+    } catch (e) {
+      show({ type: "error", title: "Error", message: errMsg(e) });
+    }
+  }, [userId, show, nav]);
 
   const toggleFollow = useCallback(async () => {
     try {
@@ -56,6 +73,10 @@ export default function Creador() {
             {following === null ? <Loader2 className="h-4 w-4" /> : following ? "Siguiendo" : "Seguir"}
           </button>
           <Link href="/dashboard" className="btn-ghost">Ir a mi estudio</Link>
+          {me && me.id !== userId && <>
+            <ReportButton targetType="user" targetId={userId} label="Denunciar perfil" className="with-text" />
+            <button type="button" onClick={block} className="text-xs font-bold text-ink/60 hover:text-pop">Bloquear</button>
+          </>}
         </div>
       </div>
 

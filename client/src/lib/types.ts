@@ -12,10 +12,13 @@ export interface Me {
   limits?: PlanDef["limits"];
   usage?: Record<Metric, number>;
   comics?: number;
+  /** Consentimientos pendientes (términos/privacidad y permiso de IA de terceros). */
+  consent?: { needsTerms: boolean; needsAiConsent: boolean; termsVersion: string };
 }
 export interface AppConfig {
   plans: Record<"free" | "pro" | "premium", PlanDef>;
   stripe: boolean; ai: boolean; referenceImages: boolean; video: boolean; videoServer?: boolean; mail: boolean; yearly: { pro: boolean; premium: boolean };
+  legal?: { owner: string; address: string; supportEmail: string; termsVersion: string; minAge: number };
 }
 export interface PanelData {
   imageUrl: string | null; caption: string; dialogue: string; prompt: string; voiceUrl: string | null;

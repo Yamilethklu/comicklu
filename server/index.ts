@@ -154,7 +154,7 @@ export async function createApp(options: { serverless?: boolean } = {}) {
       await pool.query("SELECT 1");
       await pool.query("SELECT 1 FROM public.session LIMIT 0");
       // Migraciones manuales en producción: decir cuáles faltan (solo nombres de tablas, nada sensible).
-      const expected = ["pdf_exports", "email_verifications", "signup_attempts"];
+      const expected = ["pdf_exports", "email_verifications", "signup_attempts", "user_consents", "account_suspensions", "content_reports", "user_blocks"];
       const { rows } = await pool.query<{ t: string; present: boolean }>(
         "SELECT t, to_regclass('public.' || t) IS NOT NULL AS present FROM unnest($1::text[]) AS t", [expected]);
       const missing = rows.filter((r) => !r.present).map((r) => r.t);
@@ -227,7 +227,10 @@ export async function createApp(options: { serverless?: boolean } = {}) {
     if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ message: `El archivo supera ${maxUploadLabel}` });
     const status = err?.status ?? err?.statusCode ?? 500;
     if (status === 500) console.error(err);
-    res.status(status).json({ message: status >= 500 && status !== 503 && status !== 502 ? "Error interno del servidor" : err.message });
+    res.status(status).json({
+      message: status >= 500 && status !== 503 && status !== 502 ? "Error interno del servidor" : err.message,
+      ...(status < 500 && typeof err?.code === "string" && /^[a-z_]+$/.test(err.code) ? { code: err.code } : {}),
+    });
   });
 
   return { app, server };

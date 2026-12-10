@@ -6,6 +6,7 @@ import { api, errMsg } from "@/lib/api";
 import { useToast } from "@/components/Toast";
 import { Page, ErrorNote } from "@/components/Layout";
 import { SkeletonCard } from "@/components/Skeleton";
+import { ReportButton } from "@/components/Report";
 import { mediaUrl } from "@/lib/native";
 import type { PublicComic } from "@/lib/types";
 import { STYLES } from "@shared/plans";
@@ -98,6 +99,7 @@ export default function Explorar() {
                   <span>{c.likeCount} <Heart className="h-3 w-3 fill-current ml-0.5" /></span>
                   <span>•</span>
                   <span>{new Date(c.createdAt).toLocaleDateString("es", { dateStyle: "medium" })}</span>
+                  <ReportButton targetType="comic" targetId={c.id} className="ml-auto" />
                 </div>
               </div>
             </li>

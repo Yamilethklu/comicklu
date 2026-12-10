@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from "express";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { users, type User } from "../shared/schema";
+import { suspensionOf, SUSPENDED_MESSAGE } from "./compliance";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -60,7 +61,11 @@ export async function loadUser(req: Request, _res: Response, next: NextFunction)
     const id = req.session?.userId;
     if (id) {
       const [u] = await db.select().from(users).where(eq(users.id, id));
-      if (u) req.user = u;
+      if (u && (await suspensionOf(u.id))) {
+        // Cuenta suspendida por moderación: se cierra la sesión.
+        delete req.session.userId;
+        (req as Request & { suspended?: boolean }).suspended = true;
+      } else if (u) req.user = u;
       else delete req.session.userId; // usuario borrado: se limpia la sesión
     }
     next();
@@ -70,6 +75,7 @@ export async function loadUser(req: Request, _res: Response, next: NextFunction)
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
+  if ((req as Request & { suspended?: boolean }).suspended) return void res.status(403).json({ code: "account_suspended", message: SUSPENDED_MESSAGE });
   if (!req.user) return void res.status(401).json({ message: "Inicia sesión para continuar" });
   next();
 }

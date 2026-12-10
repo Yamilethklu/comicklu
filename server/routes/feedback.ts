@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { db } from "../db";
-import { comics, pdfOrders, siteFeedback, users, userCredits } from "../../shared/schema";
+import { comics, comicComments, pdfOrders, siteFeedback, users, userCredits, contentReports, accountSuspensions } from "../../shared/schema";
+import { assertAllowed, missingComplianceTable } from "../compliance";
 import { env, stripeEnabled } from "../env";
 import { getStripe } from "../stripe";
 import { effectivePlan } from "../usage";
@@ -27,6 +28,7 @@ feedbackRouter.post("/", requireAuth,
   async (req, res) => {
     const body = z.object({ rating: z.number().int().min(1).max(5),
       comment: z.string().trim().min(12).max(1500) }).parse(req.body);
+    assertAllowed(body.comment);
     const [entry] = await db.insert(siteFeedback).values({ ...body, userId: req.user!.id }).returning({ id: siteFeedback.id });
     res.status(201).json({ id: entry.id, message: "Gracias. Revisaremos tu opinión antes de publicarla." });
   },
@@ -118,4 +120,72 @@ adminRouter.get("/users", async (req,res) => {
  const filtered=rows.map(r=>({...r,effectivePlan:effectivePlan(r)})).filter(r=>(q.plan==="all"||r.effectivePlan===q.plan)&&(!needle||r.email.toLowerCase().includes(needle)||r.name.toLowerCase().includes(needle)));
  res.setHeader("Cache-Control","private, no-store");
  res.json({total:filtered.length,rows:filtered.slice((q.page-1)*50,q.page*50)});
+});
+
+// ---------- Moderación (App Store 1.2): cola de denuncias y suspensiones ----------
+adminRouter.get("/reports", async (req, res) => {
+  const { status } = z.object({ status: z.enum(["open", "dismissed", "actioned", "all"]).default("open") }).parse(req.query);
+  try {
+    const rows = await db.select({
+      id: contentReports.id, targetType: contentReports.targetType, targetId: contentReports.targetId,
+      targetUserId: contentReports.targetUserId, reason: contentReports.reason, details: contentReports.details,
+      status: contentReports.status, resolution: contentReports.resolution, createdAt: contentReports.createdAt,
+      targetUserName: users.name,
+    }).from(contentReports).leftJoin(users, eq(contentReports.targetUserId, users.id))
+      .where(status === "all" ? undefined : eq(contentReports.status, status))
+      .orderBy(desc(contentReports.createdAt)).limit(200);
+    // Vista previa del contenido denunciado para decidir sin salir del panel.
+    const withPreview = await Promise.all(rows.map(async (r) => {
+      let preview = "";
+      if (r.targetType === "comic") {
+        const [c] = await db.select({ title: comics.title, synopsis: comics.synopsis, isPublic: comics.isPublic }).from(comics).where(eq(comics.id, Number(r.targetId) || 0));
+        preview = c ? `${c.title} — ${c.synopsis.slice(0, 200)}${c.isPublic ? "" : " (no publicado)"}` : "(cómic borrado)";
+      } else if (r.targetType === "comment") {
+        const [cm] = await db.select({ content: comicComments.content }).from(comicComments).where(eq(comicComments.id, Number(r.targetId) || 0));
+        preview = cm ? cm.content : "(comentario borrado)";
+      }
+      return { ...r, preview };
+    }));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(withPreview);
+  } catch (e) {
+    if (missingComplianceTable(e)) return void res.json([]);
+    throw e;
+  }
+});
+
+/**
+ * Resolver una denuncia:
+ * - dismiss: no infringe las normas (si el cómic se ocultó automáticamente, vuelve a publicarse).
+ * - remove: retira el contenido (despublica el cómic o borra el comentario).
+ * - suspend: retira el contenido y suspende la cuenta del autor.
+ */
+adminRouter.patch("/reports/:id", async (req, res) => {
+  const id = z.coerce.number().int().positive().parse(req.params.id);
+  const body = z.object({ action: z.enum(["dismiss", "remove", "suspend"]), note: z.string().trim().max(500).default("") }).parse(req.body);
+  const [r] = await db.select().from(contentReports).where(eq(contentReports.id, id));
+  if (!r) return res.status(404).json({ message: "Denuncia no encontrada" });
+  const sameTarget = and(eq(contentReports.targetType, r.targetType), eq(contentReports.targetId, r.targetId), eq(contentReports.status, "open"));
+  const resolvedAt = new Date();
+  if (body.action === "dismiss") {
+    await db.update(contentReports).set({ status: "dismissed", resolution: body.note || "Sin infracción", resolvedAt }).where(eq(contentReports.id, id));
+    return res.json({ ok: true });
+  }
+  if (r.targetType === "comic") await db.update(comics).set({ isPublic: false }).where(eq(comics.id, Number(r.targetId) || 0));
+  if (r.targetType === "comment") await db.delete(comicComments).where(eq(comicComments.id, Number(r.targetId) || 0));
+  if (body.action === "suspend" && r.targetUserId && r.targetUserId !== req.user!.id) {
+    await db.insert(accountSuspensions).values({ userId: r.targetUserId, reason: body.note || `Denuncia #${id}: ${r.reason}` }).onConflictDoNothing();
+    // Su contenido deja de ser público mientras dure la suspensión.
+    await db.update(comics).set({ isPublic: false }).where(eq(comics.userId, r.targetUserId));
+  }
+  await db.update(contentReports).set({ status: "actioned", resolution: body.note || (body.action === "suspend" ? "Contenido retirado y cuenta suspendida" : "Contenido retirado"), resolvedAt })
+    .where(sameTarget);
+  await db.update(contentReports).set({ status: "actioned", resolvedAt }).where(eq(contentReports.id, id));
+  res.json({ ok: true });
+});
+
+adminRouter.delete("/suspensions/:userId", async (req, res) => {
+  const { userId } = z.object({ userId: z.string().min(1).max(64) }).parse(req.params);
+  await db.delete(accountSuspensions).where(eq(accountSuspensions.userId, userId));
+  res.json({ ok: true });
 });

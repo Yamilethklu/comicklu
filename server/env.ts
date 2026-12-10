@@ -75,7 +75,7 @@ export const env = {
   espeakLang: process.env.ESPEAK_LANG ?? "es",
 
   smtpUrl: process.env.SMTP_URL ?? "", // ej. smtps://usuario:clave@smtp.tu-proveedor.com:465
-  mailFrom: process.env.MAIL_FROM ?? "Panelforge <no-reply@localhost>",
+  mailFrom: process.env.MAIL_FROM ?? "ComicKlu <no-reply@localhost>",
 
   openaiKey: process.env.OPENAI_API_KEY ?? "",
   openaiImageModel: process.env.OPENAI_IMAGE_MODEL ?? "gpt-image-2.5-flare",

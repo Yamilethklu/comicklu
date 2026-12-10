@@ -17,6 +17,7 @@ const required = [
   "user_followers", "referrals", "user_credits", "credit_transactions",
   "push_tokens", "notifications", "promo_codes", "promo_code_uses",
   "pdf_orders", "site_feedback", "pdf_exports", "email_verifications", "signup_attempts",
+  "user_consents", "account_suspensions", "content_reports", "user_blocks",
 ];
 const rls = required;
 try {

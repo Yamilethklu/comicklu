@@ -9,6 +9,7 @@ import { effectivePlan, comicCount } from "../usage";
 import { PLANS, STYLES } from "../../shared/plans";
 import { maxUploadBytes, saveBuffer, sniffImage } from "../files";
 import { fetchPublicImage, httpError } from "../ssrf";
+import { assertAllowed } from "../compliance";
 
 export const comicsRouter = Router();
 comicsRouter.use(requireAuth);
@@ -108,8 +109,10 @@ comicsRouter.get("/:id", async (req, res) => {
 /** Guardado completo (autosave): reemplaza metadatos y viñetas en una transacción. */
 comicsRouter.put("/:id", async (req, res) => {
   const id = Number(req.params.id);
-  await loadOwned(req.user!.id, id);
+  const current = await loadOwned(req.user!.id, id);
   const body = comicIn.parse(req.body);
+  // Un cómic ya publicado en la galería sigue sujeto a las Normas de la comunidad al editarse.
+  if (current.isPublic) assertAllowed(body.title, body.synopsis, ...body.panels.flatMap((p) => [p.caption, p.dialogue]));
   const plan = PLANS[effectivePlan(req.user!)];
   if (req.user!.role !== "admin" && body.panels.length > plan.limits.panelsPerComic) {
     throw httpError(402, `Tu plan ${plan.name} permite hasta ${plan.limits.panelsPerComic} viñetas por cómic.`);
