@@ -80,3 +80,27 @@ export function sanitizeProviderError(raw: string): string {
     .replace(/\s+/g, " ")
     .slice(0, 300);
 }
+
+/**
+ * Traduce el error técnico de un proveedor de imágenes a un mensaje útil para la persona.
+ * Recibe el texto ya sanitizado (sin tokens ni URLs firmadas) y nunca expone detalles internos.
+ */
+export function explainImageError(raw: string): string {
+  const m = raw || "";
+  if (/HTTP 429|4006|daily free allocation|neuron|rate limit|too many requests|capacity/i.test(m)) {
+    return "Se agotó por hoy la cuota gratuita de imágenes del proveedor de IA (Cloudflare). Se renueva cada día a las 00:00 UTC (6:00 p. m. en México). No se descontó de tu plan.";
+  }
+  if (/nsfw|flagged|safety|moderat|content.?filter|not allowed|3030/i.test(m)) {
+    return "El filtro de contenido del proveedor rechazó la imagen. Prueba con otra referencia o cambia la descripción (por ejemplo, sin bebidas alcohólicas visibles). No se descontó de tu plan.";
+  }
+  if (/timeout|timed out|aborted|TimeoutError|HTTP 50[234]/i.test(m)) {
+    return "El proveedor de IA tardó demasiado o no respondió. Intenta de nuevo en un momento. No se descontó de tu plan.";
+  }
+  if (/Supabase Storage|consultar la imagen de referencia|Referencia no admitida|supera 3 MB|referencia inválida/i.test(m)) {
+    return "No se pudo leer la imagen de referencia. Vuelve a subirla (PNG, JPG o WEBP de menos de 3 MB). No se descontó de tu plan.";
+  }
+  const code = /HTTP (\d{3})/.exec(m)?.[1];
+  const detail = /\(([^)]{3,160})\)/.exec(m)?.[1];
+  if (code && detail) return `El proveedor de IA rechazó la petición (código ${code}: ${detail}). No se descontó de tu plan.`;
+  return "";
+}
