@@ -6,6 +6,12 @@ import { PLANS, METRIC_LABEL, type Metric, type ConsumableMetric, type PlanId } 
 
 export const currentMonth = () => new Date().toISOString().slice(0, 7);
 
+/** Primer día del mes siguiente (los cupos son por mes calendario en UTC), p. ej. «1 de enero». */
+export function renewalDate(now = new Date()): string {
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return `1 de ${next.toLocaleString("es", { month: "long", timeZone: "UTC" })}`;
+}
+
 /** Plan efectivo: si la suscripción no está vigente, se aplica Gratis. */
 export function effectivePlan(u: Pick<User, "plan" | "subscriptionStatus" | "currentPeriodEnd" | "role">): PlanId {
   if (u.role === "admin") return "premium";
@@ -60,7 +66,7 @@ export async function consume(user: User, metric: ConsumableMetric): Promise<() 
     const reference = randomUUID();
     await db.transaction(async tx=>{
       const debit=await tx.update(userCredits).set({balance:sql`${userCredits.balance} - ${cost}`,updatedAt:new Date()}).where(and(eq(userCredits.userId,user.id),sql`${userCredits.balance} >= ${cost}`)).returning({id:userCredits.id});
-      if (!debit.length) throw new LimitError("Cuota mensual agotada y saldo de KluCredits insuficiente.");
+      if (!debit.length) throw new LimitError(`Usaste ${limit === 1 ? "tu" : `tus ${limit}`} ${METRIC_LABEL[metric]} de este mes del plan ${plan.name}. Se renuevan el ${renewalDate()}. Para seguir hoy, mejora tu plan o usa KluCredits.`);
       await tx.insert(creditTransactions).values({userId:user.id,type:"usage",amount:-cost,reference});
     });
     return once(async()=>{

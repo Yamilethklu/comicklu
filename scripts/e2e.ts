@@ -87,6 +87,39 @@ try {
   assert.equal(r.json.user.email, email); assert.equal(r.json.effectivePlan, "free"); ok("sesión persiste (me)");
   r = await api("POST", "/api/auth/register", { name: "Dup", email, password: "password123" });
   assert.equal(r.status, 409); ok("correo duplicado");
+  r = await api("POST", "/api/auth/register", { name: "Temp", email: `x${Date.now()}@mailinator.com`, password: "password123" });
+  assert.equal(r.status, 400); ok("correo desechable rechazado");
+
+  // --- Plan Gratis sin tarjeta: verificación de correo antes de usar IA o descargas
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.user.emailVerified, false); assert.equal(r.json.limits.monthly.image, 5);
+  ok("cuenta nueva: plan Gratis asignado, correo sin confirmar");
+  r = await api("POST", "/api/ai/story", { idea: "Tropi despierta en la playa de Veracruz y busca un mapa" });
+  assert.equal(r.status, 403); assert.equal(r.json.code, "email_unverified"); ok("IA bloqueada hasta confirmar el correo (sin pedir suscripción)");
+  r = await api("POST", "/api/billing/pdf/reserve", { key: "e2e_pdf_key_unverified01", source: "studio" });
+  assert.equal(r.status, 403); ok("PDF bloqueado hasta confirmar el correo");
+  r = await api("POST", "/api/comics", { title: "Borrador sin verificar" }); assert.equal(r.status, 201);
+  await api("DELETE", `/api/comics/${r.json.id}`); ok("el editor funciona sin confirmar el correo");
+  const verifyMail = testOutbox.find((m) => m.to === email && /Confirma tu correo/.test(m.subject));
+  assert.ok(verifyMail); const vtoken = /verificar\?token=([a-f0-9]{64})/.exec(verifyMail!.text)![1]; ok("correo de verificación enviado al registrarse");
+  r = await api("POST", "/api/auth/verify/resend", {}); assert.equal(r.status, 429); ok("reenvío limitado a uno por minuto");
+  r = await api("POST", "/api/auth/verify", { token: "0".repeat(64) }); assert.equal(r.status, 400); ok("enlace de verificación falso rechazado");
+  r = await api("POST", "/api/auth/verify", { token: vtoken }); assert.equal(r.status, 200);
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.user.emailVerified, true); ok("correo confirmado");
+  r = await api("POST", "/api/auth/verify", { token: vtoken }); assert.equal(r.status, 400); ok("el enlace de verificación sirve una sola vez");
+  testOutbox.length = 0;
+
+  // --- Freno a la creación masiva de cuentas (límite diario por IP, guardado en PostgreSQL)
+  {
+    const keep = cookie;
+    await pool.query("DELETE FROM signup_attempts");
+    process.env.SIGNUP_LIMIT_PER_IP_PER_DAY = "2";
+    const reg = (k: number) => { cookie = ""; return api("POST", "/api/auth/register", { name: "Masivo", email: `mass${k}_${email}`, password: "password123" }); };
+    assert.equal((await reg(1)).status, 201); assert.equal((await reg(2)).status, 201);
+    r = await reg(3); assert.equal(r.status, 429); assert.match(r.json.message, /demasiadas cuentas/);
+    delete process.env.SIGNUP_LIMIT_PER_IP_PER_DAY; await pool.query("DELETE FROM signup_attempts");
+    const ipRows = (await pool.query("SELECT count(*)::int AS n FROM signup_attempts")).rows[0].n; assert.equal(ipRows, 0);
+    cookie = keep; testOutbox.length = 0; ok("máximo de cuentas nuevas por IP y día (la IP se guarda como hash)");
+  }
 
   // --- Comentarios del sitio y acceso al panel del propietario
   r = await api("GET", "/api/feedback"); assert.equal(r.status, 200); ok("opiniones públicas disponibles");
@@ -270,6 +303,7 @@ try {
   const forgotCookie = cookie; cookie = "";
   r = await api("POST", "/api/auth/login", { email, password: "password123" }); assert.equal(r.status, 401);
   r = await api("POST", "/api/auth/login", { email, password: "otraclave123" }); assert.equal(r.status, 200); ok("la contraseña vieja ya no sirve");
+  testOutbox.length = 0; // correos de verificación de otras cuentas de la prueba
   r = await api("POST", "/api/auth/forgot", { email: `no_existe_${email}` }); assert.equal(r.status, 200);
   assert.equal(testOutbox.length, 0); ok("recuperar: misma respuesta si la cuenta no existe (y no envía correo)");
   r = await api("POST", "/api/auth/forgot", { email }); assert.equal(r.status, 200); assert.equal(testOutbox.length, 1);

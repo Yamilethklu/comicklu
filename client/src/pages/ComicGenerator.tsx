@@ -519,9 +519,14 @@ export default function ComicGenerator() {
             <select className="block w-full rounded border p-2" disabled={locked || pages.length > 0} value={panelCount} onChange={(e) => mutate((b) => ({ ...b, panelCount: Number(e.target.value) as PanelCount }))}>{[4, 6, 8].map((n) => <option key={n}>{n}</option>)}</select>
             {pages.length > 0 && <span className="text-xs font-normal">Fijo mientras el libro tenga páginas.</span>}
           </label>
-          <label className="block font-bold">Personaje de referencia (opcional, Premium)
-            <input type="file" accept="image/png,image/jpeg,image/webp" disabled={locked || uploading} className="block w-full" onChange={(e) => void upload(e.target.files?.[0])} />
-          </label>
+          {me?.effectivePlan === "premium" ? (
+            <label className="block font-bold">Personaje de referencia (opcional, Premium)
+              <input type="file" accept="image/png,image/jpeg,image/webp" disabled={locked || uploading} className="block w-full" onChange={(e) => void upload(e.target.files?.[0])} />
+            </label>
+          ) : (
+            // En Gratis y Pro no se ofrece subir una referencia que luego fallaría al generar.
+            <p className="text-sm"><strong>Personaje de referencia:</strong> disponible en Premium. Tu plan genera igual: describe al personaje en la historia. <Link href="/precios" className="font-bold underline">Ver planes</Link></p>
+          )}
           {uploading && <p>Subiendo imagen…</p>}
           {reference && <div><img src={mediaUrl(reference)} alt="Personaje de referencia" className="max-h-40 object-contain" /><button type="button" className="btn-ghost" onClick={() => { setReference(""); setDirty(true); }}>Quitar referencia</button></div>}
           {mode === "quick" && (

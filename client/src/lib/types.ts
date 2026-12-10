@@ -3,6 +3,8 @@ import type { PlanDef, Metric, StyleId } from "@shared/plans";
 export interface PublicUser {
   id: string; email: string; name: string; role: string; plan: string;
   subscriptionStatus: string | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; hasBilling: boolean;
+  /** false mientras la cuenta no confirme su correo (la IA y las descargas lo requieren). */
+  emailVerified?: boolean;
 }
 export interface Me {
   user: PublicUser | null;

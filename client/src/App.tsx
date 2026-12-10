@@ -16,7 +16,7 @@ const ComicGenerator = lazy(() => import("@/pages/ComicGenerator"));
 const Studio = lazy(() => import("@/pages/Studio"));
 import Pricing from "@/pages/Pricing";
 import Account from "@/pages/Account";
-import { ForgotPassword, ResetPassword } from "@/pages/Recover";
+import { ForgotPassword, ResetPassword, VerifyEmail } from "@/pages/Recover";
 import NotFound from "@/pages/NotFound";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { lazy, Suspense, type ReactNode, useState, useEffect } from "react";
@@ -49,6 +49,7 @@ export default function App() {
           <Route path="/registro"><AuthPage mode="register" /></Route>
           <Route path="/olvide" component={ForgotPassword} />
           <Route path="/restablecer" component={ResetPassword} />
+          <Route path="/verificar" component={VerifyEmail} />
           <Route path="/explorar" component={Explorar} />
           <Route path="/precios" component={Pricing} />
           <Route path="/opiniones" component={Opiniones} />
