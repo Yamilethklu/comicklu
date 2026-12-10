@@ -96,3 +96,5 @@ export const METRIC_LABEL: Record<Metric, string> = {
 export const UNLIMITED_THRESHOLD = 1_000_000_000;
 export const isUnlimited = (n: number) => !Number.isFinite(n) || n >= UNLIMITED_THRESHOLD;
 export const formatLimit = (n: number) => (isUnlimited(n) ? "Ilimitado" : String(n));
+/** «3 de 15», o solo «Ilimitado» cuando no hay tope (nunca «0 de Ilimitado»). */
+export const formatUsage = (used: number, limit: number, sep = " de ") => (isUnlimited(limit) ? "Ilimitado" : `${used}${sep}${limit}`);

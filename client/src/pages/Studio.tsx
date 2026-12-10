@@ -11,7 +11,7 @@ import { Nav } from "@/components/Layout";
 import { PanelEditor, type ClientPanel } from "@/components/PanelEditor";
 import { Reader } from "@/components/Reader";
 import type { ComicData, RenderRow } from "@/lib/types";
-import { STYLES, METRIC_LABEL, formatLimit, type StyleId, type Metric } from "@shared/plans";
+import { STYLES, METRIC_LABEL, formatUsage, type StyleId, type Metric } from "@shared/plans";
 import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
 
 type StudioComic = Omit<ComicData, "panels"> & { panels: ClientPanel[] };
@@ -264,7 +264,7 @@ export default function Studio({ id }: { id: number }) {
     catch (e) { fail(e); } finally { setVideoBusy(false); }
   };
 
-  const quota = (m: Metric) => `${usage[m] ?? 0}/${formatLimit(limits.monthly[m] ?? 0)}`;
+  const quota = (m: Metric) => formatUsage(usage[m] ?? 0, limits.monthly[m] ?? 0, "/");
   const lastDone = renders.find((r) => r.status === "done");
   const lastFailed = renders[0]?.status === "failed" ? renders[0] : null;
   const saveLabel = { saved: "Guardado", dirty: "Cambios sin guardar…", saving: "Guardando…", error: "Error al guardar" }[saveState];
@@ -447,7 +447,7 @@ export default function Studio({ id }: { id: number }) {
                 <h2 id="h-pdf" className="text-xl font-extrabold">Descarga de historieta completa en PDF</h2>
                 <p className="mt-2 text-sm text-ink/75">Puedes leer todas las viñetas en «Vista previa» y descargar el JSON sin gastar descargas. Cada descarga PDF usa una de las incluidas en tu plan este mes.</p>
                 <p className="mt-2 text-sm font-semibold">{pdfPaid ? "PDF comprado: tus descargas de esta historieta no consumen cupo." :
-                  `Descargas PDF este mes: ${usage.pdf ?? 0} de ${formatLimit(limits.monthly.pdf ?? 0)}`}</p>
+                  `Descargas PDF este mes: ${formatUsage(usage.pdf ?? 0, limits.monthly.pdf ?? 0)}`}</p>
                 <button className="btn-pop mt-4" disabled={pdfBusy || comic.panels.length === 0}
                   onClick={handlePdf}>
                   {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}

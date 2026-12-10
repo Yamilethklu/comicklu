@@ -137,16 +137,32 @@ export function serializeBook(book: BookV2): string {
 
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
 
+function loadCors(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    // Obligatorio: sin crossOrigin el canvas queda «contaminado» y no se puede exportar.
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("No se pudo cargar una imagen del libro."));
+    img.src = src;
+  });
+}
+
+/** URL de respaldo servida desde el mismo origen (sin redirección al almacenamiento). */
+export function streamedMediaUrl(src: string): string | null {
+  if (!/\/media\/[\w.-]+$/.test(src.split("?")[0])) return null;
+  return src + (src.includes("?") ? "&" : "?") + "stream=1";
+}
+
+/** Carga una imagen apta para exportar en canvas; si la redirección falla por CORS, reintenta por el mismo origen. */
 export function loadImage(src: string): Promise<HTMLImageElement> {
   let p = imageCache.get(src);
   if (!p) {
-    p = new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => resolve(img);
-      img.onerror = () => { imageCache.delete(src); reject(new Error("No se pudo cargar una imagen del libro.")); };
-      img.src = src;
-    });
+    p = loadCors(src).catch((e) => {
+      const fallback = streamedMediaUrl(src);
+      if (!fallback) throw e;
+      return loadCors(fallback);
+    }).catch((e) => { imageCache.delete(src); throw e; });
     imageCache.set(src, p);
   }
   return p;

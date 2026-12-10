@@ -1,5 +1,6 @@
 import type { ComicData } from "./types";
 import { mediaUrl } from "./native";
+import { loadImage } from "./book";
 
 /** PDF completo A4, creado en el navegador tras autorización de compra Stripe.
  * No pasa el archivo por la función Vercel (límite de respuesta de ~4.5 MB).
@@ -24,21 +25,16 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   return y;
 }
 
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("No se pudo cargar una imagen de la historieta. Comprueba la conexión."));
-    img.src = url;
-  });
-}
 function drawContain(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, width: number, height: number) {
   const scale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
   const dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
   ctx.drawImage(img, x + (width - dw) / 2, y + (height - dh) / 2, dw, dh);
 }
 async function jpeg(canvas: HTMLCanvasElement): Promise<Uint8Array> {
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("No se pudo preparar el PDF.")), "image/jpeg", 0.77));
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    try { canvas.toBlob(b => b ? resolve(b) : reject(new Error("No se pudo preparar el PDF.")), "image/jpeg", 0.77); }
+    catch { reject(new Error("Una imagen de la historieta no permite exportarse desde su servidor. Vuelve a subirla o regenérala en ComicKlu.")); }
+  });
   return new Uint8Array(await blob.arrayBuffer());
 }
 
@@ -149,5 +145,5 @@ export function downloadComicPdf(blob: Blob, name: string) {
 export async function buildBookPdf(urls:string[], format:"a4"|"letter"|"comic", numbered=true):Promise<Blob>{
  if(!urls.length)throw new Error("No hay páginas");
  const sizes={a4:[2480,3508],letter:[2550,3300],comic:[1988,3056]};const [w,h]=sizes[format];const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo preparar impresión");const images:Uint8Array[]=[];
- for(let i=0;i<urls.length;i++){const img=new Image();img.crossOrigin="anonymous";img.src=urls[i];await img.decode();ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);const left=i%2===0?150:90;drawContain(ctx,img,left,90,w-240,h-210);if(numbered){ctx.fillStyle="#222";ctx.font="36px sans-serif";ctx.textAlign="center";ctx.fillText(String(i+1),w/2,h-45);}images.push(await jpeg(canvas));}return packPages(images,w,h);
+ for(let i=0;i<urls.length;i++){const img=await loadImage(urls[i]);ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);const left=i%2===0?150:90;drawContain(ctx,img,left,90,w-240,h-210);if(numbered){ctx.fillStyle="#222";ctx.font="36px sans-serif";ctx.textAlign="center";ctx.fillText(String(i+1),w/2,h-45);}images.push(await jpeg(canvas));}return packPages(images,w,h);
 }
