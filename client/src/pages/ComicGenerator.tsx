@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { Sparkles, Loader2, RefreshCw, Undo2, Square, Save, FolderOpen, Download, BookOpen, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Sparkles, Loader2, RefreshCw, Undo2, Square, Save, FolderOpen, Download, BookOpen, ChevronLeft, ChevronRight, X, Film } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
 import { mediaUrl } from "@/lib/native";
 import { Page, ErrorNote } from "@/components/Layout";
 import { STYLES, type StyleId } from "@shared/plans";
-import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
+import { withPdfQuota, describePdfAuth, withVideoQuota, describeVideoAuth } from "@/lib/pdfQuota";
+import { downloadVideo, renderVideo, videoSupport, type VideoOrientation, type VideoResult } from "@/lib/video";
+import { bookClips, narrationFresh, narrationTargets } from "@/lib/bookVideo";
+import { ApiError } from "@/lib/api";
 import { useMe } from "@/lib/hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import { isUnlimited } from "@shared/plans";
@@ -82,6 +85,10 @@ export default function ComicGenerator() {
   const [dirty, setDirty] = useState(false);
   const stopRef = useRef(false);
   const [reading, setReading] = useState(false);
+  const [videoOrientation, setVideoOrientation] = useState<VideoOrientation>("landscape");
+  const [narrate, setNarrate] = useState(true);
+  const [video, setVideo] = useState<{ url: string; result: VideoResult } | null>(null);
+  const videoStop = useRef({ stopped: false });
   const { me } = useMe();
   const qc = useQueryClient();
   const imagesLeft = () => {
@@ -338,6 +345,67 @@ export default function ComicGenerator() {
     window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   });
 
+  // ---------- video animado con narración ----------
+  const videoLimit = me?.limits?.monthly.video ?? 0;
+  const voiceLimit = me?.limits?.monthly.voice ?? 0;
+  const videoQuotaText = isUnlimited(videoLimit) ? "Ilimitado" : `${me?.usage?.video ?? 0} de ${videoLimit}`;
+
+  /** Genera solo las narraciones que faltan o cuyo texto cambió; las demás se reutilizan sin gastar cupo. */
+  async function ensureNarration(): Promise<string | null> {
+    const pending = narrationTargets(bookSequence(bookRef.current, { title: bookTitle })).filter((t) => !narrationFresh(t));
+    if (!pending.length) return null;
+    const left = isUnlimited(voiceLimit) ? Infinity : Math.max(0, voiceLimit - (me?.usage?.voice ?? 0));
+    let list = pending;
+    if (pending.length > left) {
+      if (!window.confirm(`Hacen falta ${pending.length} narraciones y te quedan ${left} voces este mes. ${pending.length - left} tomas irán sin voz. ¿Continuar?`)) throw new Error("Video cancelado. No se descontó nada.");
+      list = pending.slice(0, left);
+    }
+    let made = 0;
+    for (let k = 0; k < list.length; k++) {
+      if (stopRef.current) break;
+      const t = list[k];
+      setProgress(`Narrando ${k + 1} de ${list.length}…`);
+      try {
+        const { url } = await api<{ url: string }>("POST", "/api/ai/voice", { text: t.text.slice(0, 1200), voice: "nova", language });
+        if (t.panelId) patchPanel(t.pageId, t.panelId, { voice: url, voiceText: t.text });
+        else patchPage(t.pageId, (pg) => (pg.kind === "image" ? { ...pg, voice: url, voiceText: t.text } : pg));
+        made++;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 402) return `Sin cupo de voces: ${made} narraciones nuevas; el resto va sin voz.`;
+        return `Una narración falló (${errMsg(e)}); esas tomas van sin voz. No se descontó.`;
+      }
+    }
+    return null;
+  }
+
+  const createVideo = () => {
+    // El audio debe nacer en el clic (Safari/iOS); se cierra al terminar la grabación.
+    const audioContext = typeof AudioContext !== "undefined" ? new AudioContext() : undefined;
+    void audioContext?.resume();
+    void run(async () => {
+      try {
+        const support = videoSupport();
+        if (!support.ok) throw new Error(support.reason);
+        const hasArt = bookSequence(bookRef.current, { title: bookTitle }).some((p) => (p.kind === "panels" ? p.panels.some((x) => x.image) : p.kind === "image"));
+        if (!hasArt) throw new Error("Ilustra al menos una viñeta antes de crear el video.");
+        stopRef.current = false;
+        const note = narrate && voiceLimit > 0 ? await ensureNarration() : null;
+        videoStop.current = { stopped: false };
+        const { result, auth } = await withVideoQuota("generator", `book.${savedId ?? bookTitle}`, async () => {
+          const clips = await bookClips(bookSequence(bookRef.current, { title: bookTitle }), { format, panelCount, resolve, narration: narrate });
+          return renderVideo(clips, {
+            orientation: videoOrientation, audioContext, signal: videoStop.current,
+            onProgress: (f, label) => setProgress(`${label} ${Math.round(f * 100)}% · mantén esta pestaña visible`),
+          });
+        }, savedId ?? undefined);
+        setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(result.blob), result }; });
+        setProgress([describeVideoAuth(auth), note].filter(Boolean).join(" "));
+      } finally {
+        void audioContext?.close().catch(() => {});
+      }
+    });
+  };
+
   // ---------- interfaz ----------
   const locked = busy || saving;
   const chapter0 = book.chapters[0];
@@ -457,7 +525,7 @@ export default function ComicGenerator() {
         <section className="frame space-y-4 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-2xl">{bookTitle}</h2>
-            {busy && <button type="button" className="btn-ghost" onClick={() => { stopRef.current = true; }}><Square className="h-4 w-4" />Detener</button>}
+            {busy && <button type="button" className="btn-ghost" onClick={() => { stopRef.current = true; videoStop.current.stopped = true; }}><Square className="h-4 w-4" />Detener</button>}
           </div>
           <p aria-live="polite">{progress}</p>
 
@@ -466,7 +534,29 @@ export default function ComicGenerator() {
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={locked} className="btn-pop" onClick={() => setReading(true)}><BookOpen className="h-4 w-4" />Leer como libro</button>
                 <button type="button" disabled={locked} className="btn-pop" onClick={() => void exportBook()}><Download className="h-4 w-4" />Descargar libro PDF</button>
+                <button type="button" disabled={locked || videoLimit <= 0} className="btn-pop" onClick={createVideo}
+                  title={videoLimit <= 0 ? "Los videos se incluyen desde el plan Pro" : undefined}><Film className="h-4 w-4" />Crear video</button>
                 {missing > 0 && <button type="button" disabled={locked} className="btn-sun" onClick={() => void generateMissing()}>Generar {missing} viñetas faltantes</button>}
+              </div>
+              <div className="space-y-2 rounded-lg border-2 border-ink/30 p-3 text-sm" aria-label="Opciones de video">
+                <div className="flex flex-wrap items-center gap-3">
+                  <strong>Video animado</strong>
+                  <label className="flex items-center gap-1">Formato
+                    <select className="rounded border p-1" value={videoOrientation} disabled={locked} onChange={(e) => setVideoOrientation(e.target.value as VideoOrientation)}>
+                      <option value="landscape">Horizontal 16:9</option><option value="portrait">Vertical 9:16 (móvil)</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1"><input type="checkbox" checked={narrate && voiceLimit > 0} disabled={locked || voiceLimit <= 0} onChange={(e) => setNarrate(e.target.checked)} />Narración con voz</label>
+                </div>
+                <p className="text-ink/70">{videoLimit <= 0
+                  ? "Los videos animados se incluyen desde el plan Pro."
+                  : `Videos este mes: ${videoQuotaText}. Cada narración nueva usa 1 voz; las ya generadas se reutilizan. El video se graba en tu dispositivo en tiempo real (dura lo mismo que el video).`}</p>
+                {video && (
+                  <div className="space-y-2">
+                    <video src={video.url} controls playsInline className="max-h-[60vh] w-full rounded border-2 border-ink bg-black" />
+                    <button type="button" className="btn-sun" onClick={() => downloadVideo(video.result, bookTitle)}><Download className="h-4 w-4" />Descargar video ({video.result.ext.toUpperCase()}, {Math.round(video.result.seconds)} s)</button>
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-5 gap-2">{pages.map((p, i) => (
                 <button type="button" key={p.id} onClick={() => setSel({ pageId: p.id, panel: 0 })} className={"border-2 p-1 text-xs font-bold " + (p.id === selectedPage?.id ? "border-pop" : "border-ink/30")}>

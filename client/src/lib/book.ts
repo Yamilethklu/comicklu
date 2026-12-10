@@ -26,6 +26,9 @@ export interface Panel {
   /** Posición del texto dentro de la viñeta, 0–100 % del espacio libre. */
   x: number;
   y: number;
+  /** Narración generada (URL /media/…) y el texto con el que se generó: si el texto cambia, se vuelve a narrar. */
+  voice?: string;
+  voiceText?: string;
 }
 
 export interface PanelPage { kind: "panels"; id: string; panels: Panel[] }
@@ -42,6 +45,8 @@ export interface ImagePage {
   lettering: string[];
   x: number[];
   y: number[];
+  voice?: string;
+  voiceText?: string;
 }
 
 /** Página compuesta solo por software (sin IA ni cuota): portadilla de capítulo o «Fin». */

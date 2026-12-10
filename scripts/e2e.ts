@@ -110,6 +110,8 @@ try {
   r = await api("GET", "/api/auth/me"); assert.equal(r.json.usage.pdf, 2); ok("cupo PDF atómico bajo concurrencia (nunca supera 2)");
   r = await api("POST", "/api/billing/pdf/reserve", { key: "e2e_pdf_key_0000000003", source: "studio" }); assert.equal(r.status, 402);
   r = await api("GET", "/api/auth/me"); assert.equal(r.json.usage.pdf, 2); ok("intento rechazado no queda registrado ni descuenta");
+  r = await api("POST", "/api/video/reserve", { key: "e2e_video_key_000000001", source: "generator" });
+  assert.equal(r.status, 402); assert.match(r.json.message, /no incluye videos/); ok("Gratis no incluye videos (reserva rechazada)");
 
   // --- comics + límites free
   r = await api("POST", "/api/comics", { title: "Mi cómic", style: "manga", panels: [{ caption: "Hola" }] });
@@ -245,6 +247,22 @@ try {
   }
   assert.equal(status, "done"); const v = await fetch(base + url!); assert.equal(v.status, 200);
   assert.ok((await v.arrayBuffer()).byteLength > 5000); ok(`video MP4 renderizado (${url})`);
+
+  // --- Fase 6: video compuesto en el navegador (el servidor solo autoriza el cupo: Pro = 5 al mes)
+  r = await api("GET", "/api/config"); assert.equal(r.json.video, true); ok("config: video disponible también en Vercel");
+  const usedVideo = (await api("GET", "/api/auth/me")).json.usage.video;
+  r = await api("POST", "/api/video/reserve", { key: "e2e_video_key_000000010", source: "studio", comicId: id });
+  assert.equal(r.status, 200, r.text); assert.equal(r.json.used, usedVideo + 1);
+  r = await api("POST", "/api/video/reserve", { key: "e2e_video_key_000000010", source: "studio", comicId: id });
+  assert.equal(r.json.reason, "reused"); assert.equal(r.json.used, usedVideo + 1); ok("video: reintento con la misma clave no descuenta");
+  r = await api("POST", "/api/video/reserve", { key: "e2e_video_key_000000011", source: "studio", comicId: 999999 });
+  assert.equal(r.status, 404); ok("video: no se reserva sobre un cómic ajeno o inexistente");
+  const vBurst = await Promise.all(Array.from({ length: 6 }, (_, k) => api("POST", "/api/video/reserve", { key: `e2e_video_key_00000002${k}`, source: "generator" })));
+  assert.equal(vBurst.filter((x) => x.status === 200).length, 5 - usedVideo - 1);
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.usage.video, 5); ok("video: cupo Pro atómico bajo concurrencia (nunca supera 5)");
+  r = await api("POST", "/api/video/reserve", { key: "e2e_video_key_000000099", source: "generator" });
+  assert.equal(r.status, 402); assert.match(r.json.message, /5 videos/); ok("video: cupo agotado → 402 sin cobro");
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.usage.pdf, 2); ok("video y PDF no comparten contador");
 
   // --- cuenta: cambiar / recuperar contraseña, borrar cuenta
   r = await api("POST", "/api/auth/password", { current: "mala", password: "otraclave123" }); assert.equal(r.status, 400);

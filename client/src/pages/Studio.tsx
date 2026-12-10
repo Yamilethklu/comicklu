@@ -10,9 +10,10 @@ import { useConfig, useMe } from "@/lib/hooks";
 import { Nav } from "@/components/Layout";
 import { PanelEditor, type ClientPanel } from "@/components/PanelEditor";
 import { Reader } from "@/components/Reader";
-import type { ComicData, RenderRow } from "@/lib/types";
+import type { ComicData } from "@/lib/types";
 import { STYLES, METRIC_LABEL, formatUsage, type StyleId, type Metric } from "@shared/plans";
-import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
+import { withPdfQuota, describePdfAuth, withVideoQuota, describeVideoAuth } from "@/lib/pdfQuota";
+import { downloadVideo, renderVideo, videoSupport, type VideoClip, type VideoOrientation, type VideoResult } from "@/lib/video";
 
 type StudioComic = Omit<ComicData, "panels"> & { panels: ClientPanel[] };
 type Tab = "historia" | "vinetas" | "estilo" | "vista" | "exportar";
@@ -46,8 +47,12 @@ export default function Studio({ id }: { id: number }) {
   const [batchProgress, setBatchProgress] = useState("");
   const [idea, setIdea] = useState("");
   const [panelCount, setPanelCount] = useState(6);
-  const [renders, setRenders] = useState<RenderRow[]>([]);
   const [videoBusy, setVideoBusy] = useState(false);
+  const [videoProgress, setVideoProgress] = useState("");
+  const [videoOrientation, setVideoOrientation] = useState<VideoOrientation>("landscape");
+  const [narrate, setNarrate] = useState(true);
+  const [video, setVideo] = useState<{ url: string; result: VideoResult } | null>(null);
+  const videoStop = useRef({ stopped: false });
   const [referenceBusy, setReferenceBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfPaid, setPdfPaid] = useState(false);
@@ -110,14 +115,6 @@ export default function Studio({ id }: { id: number }) {
     }).catch(e => setNotice({ msg: "No se pudo confirmar la compra de PDF: " + errMsg(e), upgrade: false }));
   }, [id]);
 
-  const loadRenders = useCallback(() => api<RenderRow[]>("GET", `/api/comics/${id}/renders`).then(setRenders).catch(() => {}), [id]);
-  useEffect(() => { if (tab === "exportar") loadRenders(); }, [tab, loadRenders]);
-  const rendering = renders.some((r) => r.status === "queued" || r.status === "processing");
-  useEffect(() => {
-    if (!rendering) return;
-    const t = setInterval(loadRenders, 2500);
-    return () => clearInterval(t);
-  }, [rendering, loadRenders]);
 
   if (loadError) return (<div className="min-h-screen"><Nav /><div className="mx-auto max-w-md p-10 text-center"><p className="font-bold">{loadError}</p><Link href="/dashboard" className="btn-sun mt-4">Volver a mi biblioteca</Link></div></div>);
   if (!comic || !me?.limits || !cfg) return <div className="grid min-h-screen place-items-center"><Loader2 className="h-8 w-8 animate-spin" aria-label="Cargando" /></div>;
@@ -258,15 +255,57 @@ export default function Studio({ id }: { id: number }) {
       await Share.share({ title: comic.title || "Cómic", text: JSON.stringify(data, null, 2) });
     } catch (e) { fail(e); }
   };
+  /** Video compuesto en el navegador: una toma por viñeta con su narración y diálogo; funciona en Vercel. */
   const startVideo = async () => {
-    setNotice(null); setVideoBusy(true);
-    try { await save(); await api("POST", `/api/comics/${id}/video`); await loadRenders(); refreshMe(); }
-    catch (e) { fail(e); } finally { setVideoBusy(false); }
+    // El audio debe nacer en el clic (Safari/iOS).
+    const audioContext = typeof AudioContext !== "undefined" ? new AudioContext() : undefined;
+    void audioContext?.resume();
+    setNotice(null); setVideoBusy(true); videoStop.current = { stopped: false };
+    try {
+      const support = videoSupport();
+      if (!support.ok) throw new Error(support.reason);
+      const withArt = comic.panels.filter((p) => p.imageUrl);
+      if (!withArt.length) throw new Error("Agrega al menos una viñeta con imagen para crear el video.");
+      await save();
+      // Voces que faltan: solo para viñetas con texto y sin narración, dentro del cupo.
+      const voices = new Map(withArt.map((p) => [p.uid, p.voiceUrl] as const));
+      let note = "";
+      if (narrate && limits.monthly.voice > 0) {
+        const missing = withArt.filter((p) => !p.voiceUrl && (p.caption || p.dialogue).trim());
+        for (let k = 0; k < missing.length && !videoStop.current.stopped; k++) {
+          const p = missing[k];
+          setVideoProgress(`Narrando ${k + 1} de ${missing.length}…`);
+          try {
+            const text = [p.caption, p.dialogue].filter(Boolean).join(". ").slice(0, 1200);
+            const { url } = await api<{ url: string }>("POST", "/api/ai/voice", { text, voice: "nova", language: comic.settings.language || undefined });
+            voices.set(p.uid, url); setPanel(p.uid, { voiceUrl: url });
+          } catch (e) {
+            note = e instanceof ApiError && e.status === 402 ? " Sin cupo de voces: algunas tomas van sin voz." : " Una narración falló; esas tomas van sin voz.";
+            break;
+          }
+        }
+      }
+      const clips: VideoClip[] = withArt.map((p) => ({
+        visual: mediaUrl(p.imageUrl!),
+        texts: [
+          ...(p.caption.trim() ? [{ text: p.caption, kind: "caption" as const, size: "m" as const, x: 0, y: 0 }] : []),
+          ...(p.dialogue.trim() ? [{ text: p.dialogue, kind: "speech" as const, size: "m" as const, x: 90, y: 100 }] : []),
+        ],
+        audio: narrate && voices.get(p.uid) ? mediaUrl(voices.get(p.uid)!) : undefined,
+        minDuration: 3.5,
+      }));
+      const { result, auth } = await withVideoQuota("studio", `comic.${id}`, () => renderVideo(clips, {
+        orientation: videoOrientation, audioContext, signal: videoStop.current,
+        onProgress: (f, label) => setVideoProgress(`${label} ${Math.round(f * 100)}% · mantén esta pestaña visible`),
+      }), id);
+      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(result.blob), result }; });
+      setVideoProgress(describeVideoAuth(auth) + note);
+      refreshMe();
+    } catch (e) { setVideoProgress(""); fail(e); }
+    finally { setVideoBusy(false); void audioContext?.close().catch(() => {}); }
   };
 
   const quota = (m: Metric) => formatUsage(usage[m] ?? 0, limits.monthly[m] ?? 0, "/");
-  const lastDone = renders.find((r) => r.status === "done");
-  const lastFailed = renders[0]?.status === "failed" ? renders[0] : null;
   const saveLabel = { saved: "Guardado", dirty: "Cambios sin guardar…", saving: "Guardando…", error: "Error al guardar" }[saveState];
 
   return (
@@ -458,22 +497,33 @@ export default function Studio({ id }: { id: number }) {
               </section>
               <section className="frame p-5" aria-labelledby="h-video">
                 <h2 id="h-video" className="text-xl font-extrabold">Video animado</h2>
-                {limits.monthly.video === 0 || !cfg.video ? (
+                {limits.monthly.video === 0 ? (
                   <>
-                    <p className="mt-1 text-sm text-ink/70">La exportación de video está en preparación para Vercel. Mientras tanto puedes leer la historieta completa y descargar el PDF mediante compra individual.</p>
-                    {cfg.video && <Link href="/precios" className="btn-pop mt-4">Mejorar a Pro</Link>}
+                    <p className="mt-1 text-sm text-ink/70">Los videos animados con narración se incluyen desde el plan Pro.</p>
+                    <Link href="/precios" className="btn-pop mt-4">Mejorar a Pro</Link>
                   </>
                 ) : (
                   <>
-                    <p className="mt-1 text-sm text-ink/70">Une las viñetas con imagen en un MP4 (720p) con movimiento suave, subtítulos y la voz que hayas generado. Este mes: {quota("video")} videos.</p>
-                    <button className="btn-pop mt-4" onClick={startVideo} disabled={videoBusy || rendering}>
-                      {videoBusy || rendering ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />}{rendering ? "Renderizando…" : "Crear video"}
-                    </button>
-                    {lastFailed && <p role="alert" className="mt-3 rounded-lg border-2 border-ink bg-pop/15 px-3 py-2 text-sm font-semibold">No se pudo crear el video: {lastFailed.error} (no se descontó de tu plan).</p>}
-                    {lastDone?.url && (
+                    <p className="mt-1 text-sm text-ink/70">Une las viñetas con imagen en un video con movimiento suave, fundidos, textos y narración. Se graba en tu dispositivo en tiempo real. Este mes: {quota("video")} videos.</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+                      <label className="flex items-center gap-1">Formato
+                        <select className="field !w-auto !py-1" value={videoOrientation} disabled={videoBusy} onChange={(e) => setVideoOrientation(e.target.value as VideoOrientation)}>
+                          <option value="landscape">Horizontal 16:9</option><option value="portrait">Vertical 9:16 (móvil)</option>
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1"><input type="checkbox" checked={narrate && limits.monthly.voice > 0} disabled={videoBusy || limits.monthly.voice === 0} onChange={(e) => setNarrate(e.target.checked)} />Narración con voz (las viñetas sin voz usan 1 del cupo)</label>
+                    </div>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <button className="btn-pop" onClick={startVideo} disabled={videoBusy}>
+                        {videoBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />}{videoBusy ? "Creando video…" : "Crear video"}
+                      </button>
+                      {videoBusy && <button className="btn-ghost" onClick={() => { videoStop.current.stopped = true; }}>Detener</button>}
+                    </div>
+                    {videoProgress && <p className="mt-2 text-sm font-semibold" aria-live="polite">{videoProgress}</p>}
+                    {video && (
                       <div className="mt-4">
-                        <video src={mediaUrl(lastDone.url)} controls className="w-full rounded-lg border-[3px] border-ink bg-black" />
-                        <a href={mediaUrl(lastDone.url)} download className="btn-ghost mt-2" onClick={isNative ? (e) => { e.preventDefault(); openExternal(mediaUrl(lastDone.url!)); } : undefined}><Download className="h-4 w-4" />Descargar MP4</a>
+                        <video src={video.url} controls playsInline className="max-h-[60vh] w-full rounded-lg border-[3px] border-ink bg-black" />
+                        <button className="btn-ghost mt-2" onClick={() => downloadVideo(video.result, comic.title)}><Download className="h-4 w-4" />Descargar video ({video.result.ext.toUpperCase()})</button>
                       </div>
                     )}
                   </>

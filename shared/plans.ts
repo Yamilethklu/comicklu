@@ -49,7 +49,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
       "100 guiones con IA al mes",
       "40 voces con IA al mes",
       "8 descargas PDF al mes",
-      "Videos animados: próximamente",
+      "5 videos animados con narración al mes",
     ],
   },
   premium: {
@@ -67,7 +67,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
       "300 voces con IA al mes",
       "15 descargas PDF al mes",
       "Personaje de referencia: hasta 20 imágenes al mes (proveedor compatible)",
-      "Videos animados: próximamente",
+      "40 videos animados con narración al mes",
     ],
   },
 };

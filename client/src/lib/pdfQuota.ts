@@ -40,3 +40,18 @@ export function describePdfAuth(a: PdfAuthorization): string {
   if (a.reason === "purchased") return "Descarga PDF comprada: no consume tu cupo.";
   return `Descarga PDF lista. Este mes: ${a.used} de ${a.limit}.`;
 }
+
+/** Igual que `withPdfQuota`, para videos animados (Pro 5, Premium 40 al mes). */
+export async function withVideoQuota<T>(source: "studio" | "generator", scope: string, build: () => Promise<T>, comicId?: number): Promise<{ result: T; auth: PdfAuthorization }> {
+  const k = `video.${source}.${scope}`;
+  const key = pendingKey(k).slice(0, 62);
+  const auth = await api<PdfAuthorization>("POST", "/api/video/reserve", { key, source, ...(comicId ? { comicId } : {}) });
+  const result = await build();
+  try { sessionStorage.removeItem(storageKey(k)); } catch { /* sin almacenamiento */ }
+  return { result, auth };
+}
+
+export function describeVideoAuth(a: PdfAuthorization): string {
+  if (a.reason === "admin") return "Video listo.";
+  return `Video listo. Este mes: ${a.used} de ${a.limit}.`;
+}

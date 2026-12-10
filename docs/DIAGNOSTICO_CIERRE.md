@@ -30,7 +30,7 @@ Conclusión: no había fallos de compilación. Los bloqueantes son de comportami
 | P1-1 | P1 | Cuotas PDF 2/8/15 sin implementar | **Verificado** | Tabla `pdf_exports` (migración 0011, reversible), endpoint `POST /api/billing/pdf/reserve`, usado por Estudio y Generador. e2e: límite Gratis = 2, concurrencia (3 peticiones simultáneas → 1 aceptada), reintento con misma clave no descuenta, rechazo no registra. |
 | P1-2 | P1 | Rotulación: validar `book-plan` páginas × viñetas | **Verificado** (local) | `server/book-plan.ts` normaliza conteos (rellena/recorta textos y escenas; solo rechaza si faltan páginas). Pruebas `test:book` y e2e con respuestas mal contadas a propósito. Falta probar con IA real. |
 | P1-3 | P1 | Persistencia de capítulos en JSON dentro de `story` (límite ~20 000) | **Corregido** | Formato versionado v2 (página → viñetas) con migración automática desde v1 al abrir; límite ampliado a 200 000. Tablas dedicadas quedan como mejora futura. |
-| P2-1 | P2 | Video deshabilitado en Vercel | **Abierto** | Evaluar Canvas + MediaRecorder en cliente (sin servidor de render). |
+| P2-1 | P2 | Video deshabilitado en Vercel | **Corregido** (local, navegador real) | Fase 6: el video se compone en el navegador (`client/src/lib/video.ts`): una toma por viñeta con zoom suave, fundidos, rotulación y narración mezclada con Web Audio; MediaRecorder graba MP4 (o WebM). Horizontal 16:9 o vertical 9:16. El servidor solo autoriza el cupo: `POST /api/video/reserve` (Pro 5, Premium 40, Gratis 0), atómico e idempotente. Voz compatible con Vercel: Cloudflare MeloTTS (`@cf/myshell-ai/melotts`, misma cuenta). Las narraciones se guardan en cada viñeta y se reutilizan si el texto no cambia. Ver sección 2c. **Falta**: probar con voz real en producción. |
 | F4 | — | Regeneración individual de viñeta | **Verificado** (local, IA simulada) | `POST /api/ai/panel`: 1 imagen por viñeta, reembolso único si falla. Cliente v2: regenerar una o varias seleccionadas, restaurar anterior, editar escena y texto. Prueba en navegador: solo cambia la viñeta elegida y se conserva el texto. Falta prueba con IA real. |
 | P0-7 | P0 | PDF del Estudio falla en producción: *"Failed to execute 'toBlob'… Tainted canvases may not be exported"* | **Corregido** | Causa: en Vercel `/media/…` redirige (302) a una URL firmada de Supabase (otro origen) y `pdf.ts` cargaba las imágenes sin `crossOrigin`, así que el canvas quedaba «contaminado». Ahora `pdf.ts` usa el mismo cargador que el libro (`book.ts → loadImage`): pide la imagen con CORS y, si el almacenamiento no devuelve cabeceras CORS, reintenta con `/media/…?stream=1`, que el servidor sirve desde el mismo origen. Prueba en Chromium con servidor que imita producción (redirección a otro origen sin CORS): en `main` reproduce el error exacto; con la corrección genera ambos PDF (Estudio y libro). **Falta**: confirmar en producción. |
 | P0-8 | P0 | Contador «Descargas PDF este mes: 0 de Ilimitado» | **Corregido** | Cuentas sin tope (administración) muestran solo «Ilimitado» (`formatUsage`). Una cuenta de administración no tiene el cupo Premium de 15; para probar 2/8/15 hay que usar cuentas sin rol de administración. |
@@ -45,6 +45,20 @@ Conclusión: no había fallos de compilación. Los bloqueantes son de comportami
 - Portada con título compuesto por software (sin letras deformadas de la IA); portada/contraportada también en modo capítulos.
 - Guion más detallado: ficha visual de personajes y escenas con acción, expresión, plano, ambiente y luz.
 - Aviso previo de cuota: con plan Gratis (5 imágenes/mes) un libro de 2 páginas × 4 viñetas + portada necesita 9; la app avisa y propone el modo «Página completa».
+
+## 2c. Fase 6 — video animado con narración
+
+- **Dónde:** Generador (botón «Crear video» junto a «Descargar libro PDF») y Estudio (pestaña Exportar). Opciones: formato horizontal o vertical y narración con voz.
+- **Cómo:** se graba en el dispositivo en tiempo real (un video de 1 minuto tarda 1 minuto). La pestaña debe quedar visible. Sin servidor de render ni costos nuevos.
+- **Cupo:** la reserva se hace una sola vez por intento (clave idempotente). Si la grabación falla y se reintenta, no se descuenta otra vez. La tabla `pdf_exports` registra también los intentos de video (`source = "video:…"`), así que no hay migración nueva.
+- **Voz:** cada narración nueva usa 1 voz del cupo mensual (Pro 40, Premium 300). Si no alcanza, se avisa antes y esas tomas van sin voz. Costo de MeloTTS en Workers AI: US$0.0002 por minuto de audio, dentro de la misma cuenta de Cloudflare.
+- **Compatibilidad:** se detecta antes de empezar (MediaRecorder + captureStream). Safari/iOS: el audio se crea en el mismo toque que inicia el video. Chrome/Edge recientes graban MP4.
+- **Pruebas:**
+  - Chromium con la app real en vista móvil (390×844): Estudio → Exportar → Crear video vertical. Video 720×1280 de 7 s, descarga «Las-aventuras-de-Tropi.mp4» y contador «1 de 5».
+  - Motor con libro de prueba (portada + viñetas + página final, una con voz): MP4 1280×720 y 720×1280 de 13 s, con audio (máx. −18 dB), globos y portada correctos. Imágenes y audio servidos desde otro origen sin CORS (respaldo `?stream=1`).
+  - e2e: Gratis rechazado, reintento idempotente, cómic ajeno → 404, 6 reservas simultáneas nunca superan 5, cupo agotado → 402, PDF y video con contadores separados.
+  - `test:voice` (nuevo): respuesta JSON base64 y binaria de MeloTTS, idioma, error sanitizado y respuesta vacía.
+- **Otros:** `config.referenceImages` ahora refleja el proveedor real (Cloudflare FLUX.2 klein). Antes solo miraba la clave de OpenAI y el Estudio decía «pendiente de activar». En los planes, «Videos animados: próximamente» pasa a «5 / 40 videos animados con narración al mes», con los mismos límites que ya estaban en `shared/plans.ts`.
 
 ## 3. Decisiones de producto aplicadas (confirmar con la propietaria)
 

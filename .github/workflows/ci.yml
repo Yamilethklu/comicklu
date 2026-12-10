@@ -46,4 +46,5 @@ jobs:
       - run: npm run test:storage
       - run: npm run test:reference
       - run: npm run test:book
+      - run: npm run test:voice
       - run: npm test
