@@ -36,6 +36,7 @@ Conclusión: no había fallos de compilación. Los bloqueantes son de comportami
 | P0-8 | P0 | Contador «Descargas PDF este mes: 0 de Ilimitado» | **Corregido** | Cuentas sin tope (administración) muestran solo «Ilimitado» (`formatUsage`). Una cuenta de administración no tiene el cupo Premium de 15; para probar 2/8/15 hay que usar cuentas sin rol de administración. |
 | P0-9 | P0 | Pantalla «Algo salió mal: No se pudo ejecutar 'insertBefore' en 'Nodo'» en producción (también impedía crear historietas) | **Corregido** | Causa: la traducción automática del navegador (Edge/Chrome) o una extensión reemplaza los textos que React controla; al cambiar un botón (p. ej. aparece el icono de carga) React falla (facebook/react#11538). Solución: `translate="no"`, `meta google notranslate` y `#root.notranslate`; además `client/src/lib/domGuard.ts` vuelve tolerantes `insertBefore/removeChild` para que ninguna extensión tumbe la app. Prueba en Chromium imitando la traducción en /login: en `main` reproduce el error exacto; con la corrección la app sigue funcionando. |
 | IOS | — | App iOS con Expo (migración desde Capacitor) | **Verificado** (local: TypeScript, bundle iOS, prebuild, contrato con backend) | `mobile/` con Expo Router, SecureStore, PDF nativo, galería, compartir, video con narración, eliminación de cuenta; mismo backend. Ver `docs/MOVIL-IOS-EXPO.md`. **Falta**: compilación EAS y prueba en iPhone/iPad (cuenta Apple), y exportar MP4 en el dispositivo. |
+| P0-10 | P0 | «No se pudo generar la página» al crear un cómic con referencia (Tropi): mensaje genérico, sin causa, y el fallo de la portada detenía todo el libro | **Corregido** (mensajes) / **Abierto** (causa en producción) | `explainImageError()` traduce el error del proveedor (ya sanitizado) a un mensaje útil: cuota diaria gratuita de Cloudflare agotada (se renueva a las 00:00 UTC), filtro de contenido, tiempo de espera, referencia ilegible o «código y detalle» del proveedor. Se aplica en `/api/ai/page`, `/panel` e `/image`. En el Generador, si falla la portada o la contraportada, el libro sigue con las viñetas; en «Página completa» se omiten solo las páginas que fallan. «ilimitadas» → «Ilimitado». Pruebas: `test:reference` (+6 casos). La causa real se verá con el nuevo mensaje en producción. |
 | F5 | — | Referencias múltiples (hasta 4 en klein) | **Abierto** | El modelo admite `input_image_0..3`; ampliar tras validar P0-1 en producción. |
 | SEC | — | Auditoría pendiente (rate limiting distribuido, privacidad de medios, IAP, etc.) | **Abierto** | No se asume cerrada. |
 | ENV | — | Acceso a producción, logs de Vercel y API de Cloudflare | **Bloqueado** | La red de esta sesión no permite `comicklu.vercel.app`, `api.cloudflare.com` ni `developers.cloudflare.com`. |
@@ -60,6 +61,35 @@ Conclusión: no había fallos de compilación. Los bloqueantes son de comportami
   - e2e: Gratis rechazado, reintento idempotente, cómic ajeno → 404, 6 reservas simultáneas nunca superan 5, cupo agotado → 402, PDF y video con contadores separados.
   - `test:voice` (nuevo): respuesta JSON base64 y binaria de MeloTTS, idioma, error sanitizado y respuesta vacía.
 - **Otros:** `config.referenceImages` ahora refleja el proveedor real (Cloudflare FLUX.2 klein). Antes solo miraba la clave de OpenAI y el Estudio decía «pendiente de activar». En los planes, «Videos animados: próximamente» pasa a «5 / 40 videos animados con narración al mes», con los mismos límites que ya estaban en `shared/plans.ts`.
+
+## 2d. Plan Gratis completo (requisito de la propietaria, 10-dic)
+
+| # | Requisito | Estado | Evidencia |
+|---|---|---|---|
+| 1 | Registro e inicio de sesión sin tarjeta | **Verificado** | Navegador (móvil 390×844): registro → biblioteca, sin pasos de pago. e2e. |
+| 2 | Plan Gratis asignado automáticamente | **Verificado** | `/me` de una cuenta nueva: `effectivePlan = free`, límites 5 imágenes, 5 guiones, 2 PDF. |
+| 3 | Recuperar contraseña | **Verificado** (local) | e2e: enlace por correo, un solo uso, cierra sesiones. Requiere `SMTP_URL` en Vercel. |
+| 4 | Verificación de correo | **Nuevo** | Migración 0012 (`email_verifications`). Correo al registrarse, enlace de 48 h y un solo uso, reenvío máx. 1/min, aviso amarillo con «Reenviar enlace», página `/verificar`. Las cuentas existentes quedan verificadas. |
+| 5 | Historias con IA dentro del cupo | **Verificado** | e2e + navegador: bloqueada solo hasta confirmar el correo (mensaje claro, no pide suscripción). |
+| 6 | Imágenes y viñetas dentro del cupo | **Verificado** | e2e (descuento y reembolso), aviso previo de cupo en el Generador. |
+| 7 | Editor de historietas | **Verificado** | Funciona desde el primer minuto, incluso sin confirmar el correo. |
+| 8 | Capítulos dentro de los límites | **Verificado** | Límites Gratis: 3 cómics, 12 viñetas; el Generador avisa si no alcanza el cupo. |
+| 9 | Edición de diálogos y narraciones | **Verificado** | Fases 3–4 (prueba de libro y navegador). |
+| 10 | Guardar y recuperar proyectos | **Verificado** | e2e y Fase 4. |
+| 11 | 2 PDF gratis al mes | **Verificado** | Navegador: Estudio → 1 de 2, 2 de 2; la 3.ª descarga se bloquea con mensaje claro. |
+| 12 | Renovación mensual automática | **Verificado** | Contadores por mes calendario (UTC); los mensajes de cupo agotado dicen la fecha («Se renuevan el 1 de enero»). |
+| 13 | Contadores correctos | **Verificado** | «X de Y», o «Ilimitado» cuando no hay tope (Cuenta, Panel, Estudio, Generador). |
+| 14 | Mensajes claros al agotar límites | **Corregido** | Antes: «Cuota mensual agotada y saldo de KluCredits insuficiente». Ahora dice qué se agotó, de qué plan, cuándo se renueva y qué opciones hay. |
+| 15 | Mejorar a Pro o Premium | **Verificado** | Enlaces «Ver planes» y checkout Stripe existentes (sin cargos de prueba en producción). |
+| 16 | Protección contra abuso y cuentas masivas | **Nuevo** | Correo confirmado para usar IA, PDF y video. Máx. 3 cuentas nuevas por IP y día, guardado en PostgreSQL con IP en hash y sin datos personales; `SIGNUP_LIMIT_PER_IP_PER_DAY` configurable. Correos desechables rechazados. Rate limit existente en login y registro. |
+| 17 | Eliminar cuenta y datos | **Verificado** | e2e: borra usuario, sesiones y archivos (las tablas nuevas se borran en cascada). |
+| — | Ninguna función Gratis pide suscripción por error | **Corregido** | El Generador ofrecía subir una referencia (Premium) a cuentas Gratis y luego fallaba con 402; ahora explica que es Premium y que el plan genera igual sin ella. |
+
+**Para activar en producción:**
+- Aplicar la migración 0012 (`npm run db:migrate` con la base de producción, o pegar `migrations/0012_email_verification_signups.sql` en el editor SQL de Supabase).
+- Confirmar `SMTP_URL` y `MAIL_FROM` en Vercel.
+- `/api/health` indica si faltan migraciones.
+- Sin la migración o sin correo configurado, la verificación queda desactivada y todo sigue funcionando.
 
 ## 3. Decisiones de producto aplicadas (confirmar con la propietaria)
 

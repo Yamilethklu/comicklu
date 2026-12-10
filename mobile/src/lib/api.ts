@@ -5,10 +5,13 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: any, public offline = false) { super(message); }
 }
 
-type Listener = () => void;
+type Listener = (message?: string) => void;
 const unauthorized = new Set<Listener>();
-/** El proveedor de sesión se suscribe para volver a la pantalla de acceso cuando el servidor responde 401. */
+const consentRequired = new Set<Listener>();
+/** El proveedor de sesión se suscribe para volver a «Entrar» con 401 o con cuenta suspendida (403 account_suspended). */
 export function onUnauthorized(fn: Listener) { unauthorized.add(fn); return () => { unauthorized.delete(fn); }; }
+/** La IA responde 428 consent_required si la persona no ha permitido enviar datos a la IA: se le pregunta. */
+export function onConsentRequired(fn: Listener) { consentRequired.add(fn); return () => { consentRequired.delete(fn); }; }
 
 const OFFLINE = "Sin conexión con ComicKlu. Revisa tu internet e inténtalo de nuevo.";
 const TIMEOUT = "El servidor tardó demasiado en responder. Inténtalo de nuevo.";
@@ -39,6 +42,11 @@ export async function handleJson<T>(status: number, data: any, path: string): Pr
     await saveToken(null);
     unauthorized.forEach((fn) => fn());
   }
+  if (status === 403 && data?.code === "account_suspended") {
+    await saveToken(null);
+    unauthorized.forEach((fn) => fn(data?.message));
+  }
+  if (status === 428 && data?.code === "consent_required") consentRequired.forEach((fn) => fn(data?.message));
   if (status < 200 || status >= 300) {
     const msg = typeof data?.message === "string" && data.message ? data.message : defaultMessage(status);
     throw new ApiError(status, msg, data);

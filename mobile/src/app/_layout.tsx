@@ -29,7 +29,7 @@ function Gate() {
 
   const signedIn = status === "signedIn";
   // El backend puede pedir aceptar términos/consentimiento de IA antes de usar la app (cuentas antiguas).
-  const needsConsent = signedIn && !!me?.needsConsent;
+  const needsConsent = signedIn && !!me?.consent?.needsTerms;
 
   return (
     <>

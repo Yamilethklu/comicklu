@@ -42,6 +42,7 @@ await new Promise<void>((r) => mockAi.listen(5058, r));
 
 const { createApp } = await import("../server/index");
 const { pool } = await import("../server/db");
+const { testOutbox } = await import("../server/mail");
 const { server } = await createApp();
 await new Promise<void>((r) => server.listen(5059, r));
 const base = "http://localhost:5059";
@@ -70,6 +71,13 @@ try {
   r = await app("GET", "/api/auth/me");
   assert.equal(r.json.user.email, email); assert.equal(r.json.effectivePlan, "free"); assert.equal(r.json.limits.monthly.pdf, 2);
   ok("plan Gratis asignado automáticamente y visible en la app (PDF 2/mes)");
+  assert.equal(r.json.user.emailVerified, false);
+  r = await app("POST", "/api/ai/story", { idea: "Tropi, una palmera con corona de cocos, busca un tesoro", style: "comic", panelCount: 4, language: "español" });
+  assert.equal(r.status, 403); assert.equal(r.json.code, "email_unverified"); ok("IA bloqueada hasta confirmar el correo, con mensaje claro (la app muestra el aviso)");
+  const mail = testOutbox.find((m) => m.to === email && /verificar\?token=/.test(m.text));
+  assert.ok(mail, "correo de verificación enviado");
+  r = await app("POST", "/api/auth/verify", { token: /verificar\?token=([a-f0-9]{64})/.exec(mail!.text)![1] }); assert.equal(r.status, 200);
+  r = await app("GET", "/api/auth/me"); assert.equal(r.json.user.emailVerified, true); ok("correo confirmado: /me lo refleja en la app");
   const saved = token;
   token = null;
   r = await app("GET", "/api/auth/me"); assert.equal(r.json.user, null); ok("sin token no hay sesión (la app no depende de cookies)");
@@ -142,6 +150,8 @@ try {
   token = null;
   r = await app("POST", "/api/auth/register", { name: "Otra", email: `otra_${email}`, password: "password123", acceptTerms: true, ageConfirmed: true, aiConsent: true });
   assert.equal(r.status, 201);
+  const mail2 = testOutbox.find((m) => m.to === `otra_${email}` && /verificar\?token=/.test(m.text))!;
+  await app("POST", "/api/auth/verify", { token: /verificar\?token=([a-f0-9]{64})/.exec(mail2.text)![1] });
   r = await app("GET", `/api/comics/${classicId}`); assert.equal(r.status, 404);
   r = await app("PUT", `/api/comics/${classicId}`, edited); assert.equal(r.status, 404);
   r = await app("POST", "/api/billing/pdf/reserve", { key: "ios_pdf_key_otra_000001", source: "studio", comicId: classicId }); assert.equal(r.status, 404);

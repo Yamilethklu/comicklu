@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import * as Application from "expo-application";
 import { Button, Card, Field, Notice, Screen } from "@/components/ui";
 import { UsageMeter } from "@/components/UsageMeter";
+import { VerifyEmailBanner } from "@/components/VerifyEmailBanner";
 import { colors } from "@/components/theme";
 import { useAuth } from "@/lib/auth";
 import { errMsg } from "@/lib/api";
@@ -37,6 +38,7 @@ export default function Account() {
 
   return (
     <Screen>
+      <VerifyEmailBanner />
       <Card>
         <Text style={{ fontSize: 20, fontWeight: "800", color: colors.ink }}>{me?.user?.name}</Text>
         <Text style={{ color: colors.muted, marginTop: 2 }}>{me?.user?.email}</Text>
@@ -75,6 +77,7 @@ export default function Account() {
         <Button title="Política de privacidad" variant="ghost" onPress={() => openSite(LEGAL.privacy)} />
         <Button title="Términos de uso" variant="ghost" onPress={() => openSite(LEGAL.terms)} />
         <Button title="Normas de la comunidad" variant="ghost" onPress={() => openSite(LEGAL.rules)} />
+        <Button title="Soporte y contacto" variant="ghost" onPress={() => openSite(LEGAL.support)} />
       </Card>
 
       <Button title="Cerrar sesión" variant="secondary" onPress={logout} />

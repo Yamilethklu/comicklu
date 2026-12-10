@@ -1,7 +1,7 @@
 // Prueba sin red del arreglo del HTTP 400 de Cloudflare (referencia < 512×512 y prompt ≤ 2048).
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { clampPrompt, modelDimension, prepareReferenceImage, referencePrompt, sanitizeProviderError, PROMPT_MAX_CHARS } from "../server/reference-image";
+import { explainImageError, clampPrompt, modelDimension, prepareReferenceImage, referencePrompt, sanitizeProviderError, PROMPT_MAX_CHARS } from "../server/reference-image";
 
 const ok = (n: string) => console.log("  ✔", n);
 const big = await sharp({ create: { width: 2048, height: 1536, channels: 4, background: { r: 30, g: 160, b: 60, alpha: 1 } } }).jpeg().toBuffer();
@@ -21,4 +21,10 @@ assert.ok(rp.length <= PROMPT_MAX_CHARS); assert.ok(rp.startsWith("Scene: Tropi 
 const s = sanitizeProviderError(JSON.stringify({ errors: [{ code: 5006, message: "Bad input: input_image_0 must be smaller than 512x512 https://x.y/z?sig=abc" }] }));
 assert.ok(s.startsWith("5006: Bad input")); assert.ok(!s.includes("https://")); ok("detalle del proveedor sanitizado");
 assert.ok(!sanitizeProviderError("Bearer abcdefghijklmnopqrstuvwxyz0123456789ABCDEF").includes("abcdefghij")); ok("tokens redactados en logs");
+assert.match(explainImageError("Cloudflare reference HTTP 429 (4006: you have used up your daily free allocation of 10,000 neurons)"), /cuota gratuita/); ok("error: cuota diaria de Cloudflare explicada");
+assert.match(explainImageError("Cloudflare reference HTTP 400 (3030: Input flagged by NSFW filter)"), /filtro de contenido/); ok("error: filtro de contenido explicado");
+assert.match(explainImageError("cloudflare-flux: The operation was aborted due to timeout"), /tardó demasiado/); ok("error: tiempo de espera explicado");
+assert.match(explainImageError("No se pudo consultar la imagen de referencia."), /referencia/); ok("error: referencia ilegible explicada");
+assert.match(explainImageError("Cloudflare reference HTTP 400 (5006: Bad input: width must be a multiple of 16)"), /código 400: 5006: Bad input/); ok("error: código y detalle del proveedor visibles");
+assert.equal(explainImageError("algo raro"), ""); ok("error desconocido → mensaje genérico de la ruta");
 console.log("\nREFERENCIA OK");

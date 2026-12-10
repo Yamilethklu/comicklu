@@ -87,6 +87,7 @@ export function Nav() {
           </div>
         </div>
       </header>
+      {user && user.emailVerified === false && <VerifyEmailBanner email={user.email} />}
 
       {/* Menú móvil */}
       {menuOpen && (
@@ -145,3 +146,23 @@ export function ErrorNote({ message }: { message?: string | null }) {
   return <p role="alert" className="rounded-lg border-2 border-ink bg-pop/15 px-3 py-2 text-sm font-semibold">{message}</p>;
 }
 
+
+/** Aviso persistente mientras el correo no esté confirmado: la IA y las descargas lo necesitan. */
+function VerifyEmailBanner({ email }: { email: string }) {
+  const [state, setState] = useState<"idle" | "busy" | "sent" | "error">("idle");
+  const [msg, setMsg] = useState("");
+  const resend = async () => {
+    setState("busy");
+    try { await api("POST", "/api/auth/verify/resend", {}); setState("sent"); setMsg("Enlace enviado. Revisa tu bandeja y la carpeta de spam."); }
+    catch (e) { setState("error"); setMsg(e instanceof Error ? e.message : "No se pudo enviar."); }
+  };
+  return (
+    <div role="status" className="border-b-[3px] border-ink bg-sun/60 px-4 py-2 text-sm">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-semibold">Confirma tu correo (<span className="break-all">{email}</span>) para crear con IA y descargar PDF. El editor ya está disponible.</span>
+        <button className="btn-ghost !py-1 text-xs" onClick={resend} disabled={state === "busy" || state === "sent"}>{state === "busy" ? "Enviando…" : "Reenviar enlace"}</button>
+        {msg && <span className={state === "error" ? "font-bold text-pop" : "font-semibold"}>{msg}</span>}
+      </div>
+    </div>
+  );
+}

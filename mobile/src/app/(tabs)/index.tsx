@@ -4,6 +4,7 @@ import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Button, Notice } from "@/components/ui";
+import { VerifyEmailBanner } from "@/components/VerifyEmailBanner";
 import { colors, MAX_WIDTH, radius } from "@/components/theme";
 import { api, errMsg } from "@/lib/api";
 import { mediaUrl } from "@/lib/config";
@@ -43,6 +44,7 @@ export default function Library() {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
       ListHeaderComponent={
         <View>
+          <VerifyEmailBanner />
           {offline ? <Notice kind="error">No pudimos conectar con ComicKlu. Desliza hacia abajo para reintentar.</Notice> : null}
           {error ? <Notice kind="error">{error}</Notice> : null}
           <Text style={{ color: colors.muted, marginBottom: 12 }}>

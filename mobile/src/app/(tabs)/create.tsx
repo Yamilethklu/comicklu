@@ -3,6 +3,7 @@ import { Text } from "react-native";
 import { router } from "expo-router";
 import { Button, Card, Chip, Field, Label, Notice, Row, Screen, Subtitle } from "@/components/ui";
 import { colors } from "@/components/theme";
+import { VerifyEmailBanner } from "@/components/VerifyEmailBanner";
 import { api, AI_TIMEOUT, ApiError, errMsg } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { STYLES, isUnlimited, type ComicData, type StoryResult } from "@/lib/types";
@@ -62,6 +63,7 @@ export default function Create() {
   return (
     <Screen>
       <Subtitle>Escribe tu idea y la IA prepara el guion. Después ilustras y editas cada viñeta.</Subtitle>
+      <VerifyEmailBanner />
       {noStories ? <Notice kind="error">Usaste tus {storyLimit} guiones con IA de este mes. Se renuevan el día 1.</Notice> : null}
       {error ? <Notice kind="error">{error}</Notice> : null}
       {progress ? <Notice>{progress}</Notice> : null}

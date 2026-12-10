@@ -10,6 +10,8 @@ export interface PlanDef {
 export interface PublicUser {
   id: string; email: string; name: string; role: string; plan: string;
   subscriptionStatus: string | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; hasBilling: boolean;
+  /** false mientras no se confirme el correo: la IA y las descargas responden 403 email_unverified. */
+  emailVerified?: boolean;
 }
 
 export interface Me {
@@ -18,8 +20,8 @@ export interface Me {
   limits?: PlanDef["limits"];
   usage?: Record<Metric, number>;
   comics?: number;
-  /** El backend pide aceptar términos y consentimiento de IA (cuentas antiguas). */
-  needsConsent?: boolean;
+  /** Estado de consentimientos (términos y envío de datos a IA de terceros, guía 5.1.2(i) de Apple). */
+  consent?: { needsTerms: boolean; needsAiConsent: boolean; termsVersion?: string };
 }
 
 export interface AppConfig {

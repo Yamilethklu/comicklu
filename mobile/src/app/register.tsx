@@ -20,7 +20,7 @@ export default function Register() {
   async function submit() {
     if (!name.trim() || !email.trim()) return setError("Escribe tu nombre y tu correo.");
     if (password.length < 8) return setError("La contraseña debe tener al menos 8 caracteres.");
-    if (!terms || !age || !ai) return setError("Para crear la cuenta acepta los términos, confirma tu edad y el uso de IA.");
+    if (!terms || !age) return setError("Para crear la cuenta acepta los términos y confirma tu edad.");
     setBusy(true); setError(null);
     try { await register(name, email, password, { acceptTerms: terms, ageConfirmed: age, aiConsent: ai }); }
     catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
@@ -37,7 +37,7 @@ export default function Register() {
       <Field label="Contraseña" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" textContentType="newPassword" hint="Mínimo 8 caracteres." />
       <Check value={terms} onChange={setTerms}>Acepto los {link("Términos", LEGAL.terms)}, la {link("Política de privacidad", LEGAL.privacy)} y las {link("Normas de la comunidad", LEGAL.rules)}.</Check>
       <Check value={age} onChange={setAge}>Tengo 13 años o más.</Check>
-      <Check value={ai} onChange={setAi}>Entiendo que mis ideas, textos e imágenes de referencia se envían a servicios de inteligencia artificial de terceros para generar mis historietas.</Check>
+      <Check value={ai} onChange={setAi}>Permito que mis ideas, textos e imágenes de referencia se envíen a servicios de inteligencia artificial de terceros para generar mis historietas. (Opcional: sin este permiso no se puede usar la IA; puedes darlo después.)</Check>
       <Button title="Crear cuenta" onPress={submit} busy={busy} />
     </Screen>
   );

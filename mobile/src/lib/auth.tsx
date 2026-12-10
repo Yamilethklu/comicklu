@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, ApiError, onUnauthorized } from "./api";
+import { Alert } from "react-native";
+import { api, ApiError, errMsg, onConsentRequired, onUnauthorized } from "./api";
 import { loadToken, saveToken } from "./session";
 import type { AppConfig, Me } from "./types";
 
@@ -51,7 +52,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!t) { setStatus("signedOut"); api<AppConfig>("GET", "/api/config").then(setConfig).catch(() => {}); return; }
       await refresh().catch(() => setStatus("signedOut"));
     })();
-    return onUnauthorized(() => { setMe(null); setStatus("signedOut"); });
+    const offUnauth = onUnauthorized((message) => {
+      setMe(null); setStatus("signedOut");
+      if (message) Alert.alert("Cuenta", message);
+    });
+    // 428 consent_required: se pide permiso explícito para enviar datos a la IA (guía 5.1.2(i)).
+    const offConsent = onConsentRequired((message) => {
+      Alert.alert("Permiso para usar la IA",
+        message || "Para generar historias, imágenes y voces, ComicKlu envía tus ideas, textos e imágenes de referencia a servicios de inteligencia artificial de terceros. ¿Lo permites?",
+        [
+          { text: "Ahora no", style: "cancel" },
+          { text: "Permitir", onPress: () => { api("POST", "/api/auth/ai-consent", { granted: true }).then(() => refresh()).then(() => Alert.alert("Listo", "Vuelve a intentarlo.")).catch((e) => Alert.alert("Error", errMsg(e))); } },
+        ]);
+    });
+    return () => { offUnauth(); offConsent(); };
   }, [refresh]);
 
   const value = useMemo<AuthValue>(() => ({
