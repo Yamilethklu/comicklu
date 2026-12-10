@@ -18,6 +18,7 @@ import fs from "node:fs";
 import Stripe from "stripe";
 import { eq } from "drizzle-orm";
 
+const CONSENT = { acceptTerms: true, ageConfirmed: true, aiConsent: true };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const fakeMp3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(4000, 1)]);
 let storyCalls = 0;
@@ -78,16 +79,16 @@ const ok = (name: string) => console.log("  ✔", name);
 const email = `e2e_${Date.now()}@test.dev`;
 try {
   // --- auth
-  let r = await api("POST", "/api/auth/register", { name: "Tester", email, password: "short" });
+  let r = await api("POST", "/api/auth/register", { name: "Tester", email, password: "short", ...CONSENT });
   assert.equal(r.status, 400); ok("registro rechaza contraseña corta");
-  r = await api("POST", "/api/auth/register", { name: "Tester", email, password: "password123" });
+  r = await api("POST", "/api/auth/register", { name: "Tester", email, password: "password123", ...CONSENT });
   assert.equal(r.status, 201); ok("registro");
   r = await api("GET", "/api/auth/me");
   assert.equal(r.json.user.role, "user"); // el registro nunca crea administradores
   assert.equal(r.json.user.email, email); assert.equal(r.json.effectivePlan, "free"); ok("sesión persiste (me)");
-  r = await api("POST", "/api/auth/register", { name: "Dup", email, password: "password123" });
+  r = await api("POST", "/api/auth/register", { name: "Dup", email, password: "password123", ...CONSENT });
   assert.equal(r.status, 409); ok("correo duplicado");
-  r = await api("POST", "/api/auth/register", { name: "Temp", email: `x${Date.now()}@mailinator.com`, password: "password123" });
+  r = await api("POST", "/api/auth/register", { name: "Temp", email: `x${Date.now()}@mailinator.com`, password: "password123", ...CONSENT });
   assert.equal(r.status, 400); ok("correo desechable rechazado");
 
   // --- Plan Gratis sin tarjeta: verificación de correo antes de usar IA o descargas
@@ -113,7 +114,7 @@ try {
     const keep = cookie;
     await pool.query("DELETE FROM signup_attempts");
     process.env.SIGNUP_LIMIT_PER_IP_PER_DAY = "2";
-    const reg = (k: number) => { cookie = ""; return api("POST", "/api/auth/register", { name: "Masivo", email: `mass${k}_${email}`, password: "password123" }); };
+    const reg = (k: number) => { cookie = ""; return api("POST", "/api/auth/register", { name: "Masivo", email: `mass${k}_${email}`, password: "password123", ...CONSENT }); };
     assert.equal((await reg(1)).status, 201); assert.equal((await reg(2)).status, 201);
     r = await reg(3); assert.equal(r.status, 429); assert.match(r.json.message, /demasiadas cuentas/);
     delete process.env.SIGNUP_LIMIT_PER_IP_PER_DAY; await pool.query("DELETE FROM signup_attempts");
@@ -173,7 +174,7 @@ try {
 
   // --- usuario ajeno no accede
   const saved = cookie; cookie = "";
-  await api("POST", "/api/auth/register", { name: "Otro", email: `o_${email}`, password: "password123" });
+  await api("POST", "/api/auth/register", { name: "Otro", email: `o_${email}`, password: "password123", ...CONSENT });
   r = await api("GET", `/api/comics/${id}`); assert.equal(r.status, 404); ok("aislamiento entre usuarios");
   cookie = saved;
 
@@ -316,7 +317,7 @@ try {
   void forgotCookie;
 
   const delEmail = `del_${Date.now()}@test.dev`; const keep = cookie; cookie = "";
-  await api("POST", "/api/auth/register", { name: "Borrar", email: delEmail, password: "password123" });
+  await api("POST", "/api/auth/register", { name: "Borrar", email: delEmail, password: "password123", ...CONSENT });
   fd = new FormData(); fd.append("file", new Blob([PNG], { type: "image/png" }), "d.png");
   const delUp = await api("POST", "/api/uploads", fd); assert.equal(delUp.status, 201);
   r = await api("DELETE", "/api/auth/account", { password: "incorrecta" }); assert.equal(r.status, 400);

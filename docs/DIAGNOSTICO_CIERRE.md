@@ -111,3 +111,8 @@ El PDF se construye en el navegador. El servidor controla la autorización y el 
 1. Cuenta Premium con la imagen original de Tropi → generar **1 viñeta** con referencia.
 2. Revisar logs de Vercel: no debe aparecer `Cloudflare reference HTTP 400`; si aparece, el log ya incluye `ref=WxH` y el mensaje del proveedor.
 3. Exportar 1 PDF desde Estudio y 1 desde Generador en cuenta Gratis → contador 2/2; el tercero debe responder "Usaste tus 2 descargas…".
+
+## Cumplimiento legal y App Store (migración 0013)
+
+Ver `docs/CUMPLIMIENTO.md`. Resumen: aviso de privacidad, términos y normas publicados; consentimiento de términos, edad 13+ y permiso de IA de terceros (App Store 5.1.2(i)); denuncias, bloqueos, cola de moderación y suspensiones (1.2); exportación de datos (ARCO). Pruebas: `npm run test:compliance`.
+Pendiente: `SUPPORT_EMAIL`, `LEGAL_OWNER_NAME`, `LEGAL_ADDRESS` en Vercel; aplicar 0013; revisión legal; decisión de cobro en iOS.

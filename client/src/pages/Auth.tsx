@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
 import { useConfig, useMe } from "@/lib/hooks";
 import { Page, ErrorNote } from "@/components/Layout";
+import { ConsentFields, type ConsentValues } from "@/components/Consent";
 
 export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const isReg = mode === "register";
@@ -16,6 +17,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [consent, setConsent] = useState<ConsentValues>({ acceptTerms: false, ageConfirmed: false, aiConsent: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,9 +26,10 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (isReg && password !== confirmPassword) { setError("Las contraseñas no coinciden."); return; }
+    if (isReg && (!consent.acceptTerms || !consent.ageConfirmed)) { setError("Acepta los Términos y el Aviso de privacidad y confirma tu edad para crear la cuenta."); return; }
     setBusy(true); setError(null);
     try {
-      await api("POST", isReg ? "/api/auth/register" : "/api/auth/login", isReg ? { name, email, password } : { email, password });
+      await api("POST", isReg ? "/api/auth/register" : "/api/auth/login", isReg ? { name, email, password, ...consent } : { email, password });
       await qc.invalidateQueries({ queryKey: ["me"] });
       nav("/dashboard");
     } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
@@ -64,6 +67,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
               <input id="confirm-password" type="password" className="field" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
             </div>}
             {isReg && <p className="rounded-lg border-2 border-ink/15 bg-mint/15 p-3 text-xs text-ink/80">Tu estudio será privado: solo tú podrás acceder a tus cómics con tu cuenta. Empiezas gratis y puedes elegir Pro o Premium cuando quieras.</p>}
+            {isReg && <ConsentFields value={consent} onChange={setConsent} />}
             {!isReg && cfg?.mail && <p className="text-sm"><Link href="/olvide" className="font-bold underline decoration-pop decoration-2 underline-offset-2">¿Olvidaste tu contraseña?</Link></p>}
             <ErrorNote message={error} />
             <button className="btn-pop btn-shine w-full" disabled={busy}>

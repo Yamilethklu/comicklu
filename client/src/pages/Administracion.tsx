@@ -75,6 +75,7 @@ export default function Administracion() {
         <div className="mt-4 flex items-center gap-3"><button className="btn-ghost" disabled={page===1} onClick={()=>setPage(p=>p-1)}>Anterior</button><span>Página {page} · {accounts.data?.total??0} cuentas</span><button className="btn-ghost" disabled={!accounts.data||page*50>=accounts.data.total} onClick={()=>setPage(p=>p+1)}>Siguiente</button></div>
       </section>
     </>}
+    {user && <ReportsQueue />}
     <section className="mt-7">
       <h2 className="text-2xl font-extrabold">Moderar opiniones del sitio</h2>
       {feedback.isError && <p role="alert">Error cargando opiniones: {errMsg(feedback.error)}</p>}
@@ -83,4 +84,44 @@ export default function Administracion() {
       {feedback.data?.length===0 && <p className="mt-3">No hay opiniones todavía.</p>}
     </section>
   </Page>;
+}
+
+type Report = { id:number; targetType:"comic"|"comment"|"user"; targetId:string; targetUserId:string|null; targetUserName:string|null;
+  reason:string; details:string; status:string; resolution:string|null; createdAt:string; preview:string };
+const TARGET:Record<string,string>={comic:"Cómic",comment:"Comentario",user:"Usuario"};
+
+/** Cola de denuncias (App Store 1.2): responder en menos de 24 horas. */
+function ReportsQueue(){
+  const qc=useQueryClient(); const [status,setStatus]=useState("open"); const [busy,setBusy]=useState<number|null>(null); const [err,setErr]=useState<string|null>(null);
+  const reports=useQuery({queryKey:["admin-reports",status],queryFn:()=>api<Report[]>("GET",`/api/admin/reports?status=${status}`)});
+  const act=async(r:Report,action:"dismiss"|"remove"|"suspend")=>{
+    if(action==="suspend"&&!confirm(`¿Retirar el contenido y suspender la cuenta de ${r.targetUserName??"este usuario"}?`))return;
+    setBusy(r.id);setErr(null);
+    try{await api("PATCH",`/api/admin/reports/${r.id}`,{action});await qc.invalidateQueries({queryKey:["admin-reports"]});}
+    catch(e){setErr(errMsg(e));}finally{setBusy(null);}
+  };
+  return <section className="frame mt-7 p-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-2xl font-extrabold">Denuncias de contenido</h2>
+      <select className="field !w-auto" aria-label="Filtrar denuncias" value={status} onChange={e=>setStatus(e.target.value)}>
+        <option value="open">Pendientes</option><option value="actioned">Con medidas</option><option value="dismissed">Descartadas</option><option value="all">Todas</option>
+      </select>
+    </div>
+    <p className="mt-1 text-xs text-ink/70">Compromiso publicado: revisar cada denuncia en un máximo de 24 horas. Un cómic con 3 denuncias se oculta de Explorar automáticamente.</p>
+    {err && <p role="alert" className="mt-2 font-semibold text-pop">{err}</p>}
+    {reports.isError && <p role="alert">{errMsg(reports.error)}</p>}
+    {reports.data?.length===0 && <p className="mt-3">No hay denuncias {status==="open"?"pendientes":""}.</p>}
+    <ul className="mt-4 grid gap-3 md:grid-cols-2">{reports.data?.map(r=><li key={r.id} className="rounded-lg border-2 border-ink bg-white p-4 text-sm">
+      <p className="font-extrabold">{TARGET[r.targetType]} #{r.targetId} · {r.reason}</p>
+      <p className="text-xs text-ink/60">{new Date(r.createdAt).toLocaleString("es-MX")} · autor: {r.targetUserName??"—"} · estado: {r.status}</p>
+      {r.preview && <p className="mt-2 rounded bg-ink/5 p-2">{r.preview}</p>}
+      {r.details && <p className="mt-2 italic">«{r.details}»</p>}
+      {r.resolution && <p className="mt-2 text-xs">Resolución: {r.resolution}</p>}
+      {r.status==="open" && <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-ghost !py-1 text-xs" disabled={busy===r.id} onClick={()=>act(r,"dismiss")}>Descartar</button>
+        {r.targetType!=="user" && <button className="btn-sun !py-1 text-xs" disabled={busy===r.id} onClick={()=>act(r,"remove")}>Retirar contenido</button>}
+        <button className="btn-pop !py-1 text-xs" disabled={busy===r.id} onClick={()=>act(r,"suspend")}>Suspender cuenta</button>
+      </div>}
+    </li>)}</ul>
+  </section>;
 }

@@ -245,3 +245,47 @@ export const signupAttempts = pgTable("signup_attempts", {
   ipHash: varchar("ip_hash", { length: 64 }).notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [index("signup_attempts_ip_time_idx").on(t.ipHash, t.createdAt)]);
+
+/** Consentimientos (aviso de privacidad, términos, edad mínima y envío a IA de terceros, App Store 5.1.2(i)). */
+export const userConsents = pgTable("user_consents", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  termsVersion: varchar("terms_version", { length: 20 }).notNull(),
+  termsAcceptedAt: timestamp("terms_accepted_at").notNull(),
+  ageConfirmedAt: timestamp("age_confirmed_at").notNull(),
+  aiConsentAt: timestamp("ai_consent_at"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/** Cuentas suspendidas por moderación: no pueden iniciar sesión ni usar la API. */
+export const accountSuspensions = pgTable("account_suspensions", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  reason: varchar("reason", { length: 500 }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/** Denuncias de contenido o de usuarios (App Store 1.2). target_type: comic | comment | user. */
+export const contentReports = pgTable("content_reports", {
+  id: serial("id").primaryKey(),
+  reporterId: varchar("reporter_id").references(() => users.id, { onDelete: "set null" }),
+  targetType: text("target_type").notNull(),
+  targetId: varchar("target_id", { length: 64 }).notNull(),
+  targetUserId: varchar("target_user_id").references(() => users.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+  details: varchar("details", { length: 1000 }).notNull().default(""),
+  status: text("status").notNull().default("open"), // open | dismissed | actioned
+  resolution: varchar("resolution", { length: 500 }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+}, (t) => [
+  uniqueIndex("content_reports_unique_idx").on(t.reporterId, t.targetType, t.targetId),
+  index("content_reports_status_idx").on(t.status, t.createdAt),
+  index("content_reports_target_idx").on(t.targetType, t.targetId),
+]);
+
+/** Bloqueos entre usuarios: quien bloquea deja de ver al bloqueado y este no puede interactuar con él. */
+export const userBlocks = pgTable("user_blocks", {
+  id: serial("id").primaryKey(),
+  blockerId: varchar("blocker_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  blockedId: varchar("blocked_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("user_blocks_unique_idx").on(t.blockerId, t.blockedId), index("user_blocks_blocked_idx").on(t.blockedId)]);

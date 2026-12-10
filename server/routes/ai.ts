@@ -12,13 +12,34 @@ import { consume, currentMonth, effectivePlan, once } from "../usage";
 import { saveBuffer } from "../files";
 import { httpError } from "../ssrf";
 import { STYLES } from "../../shared/plans";
+import { assertAllowed, requireAiConsent } from "../compliance";
 import { explainImageError } from "../reference-image";
 import { normalizeBookPlan, bookPlanSystemPrompt, MAX_SCENE_PANELS } from "../book-plan";
+
+/** Textos de una petición (ideas, guiones, diálogos, prompts), sin rutas de archivos. */
+function collectText(v: unknown, out: string[] = [], depth = 0): string[] {
+  if (depth > 6 || out.length > 500) return out;
+  if (typeof v === "string") { if (!/^\/media\//.test(v)) out.push(v); }
+  else if (Array.isArray(v)) v.forEach((x) => collectText(x, out, depth + 1));
+  else if (v && typeof v === "object") Object.values(v).forEach((x) => collectText(x, out, depth + 1));
+  return out;
+}
 
 export const aiRouter = Router();
 aiRouter.use(requireAuth);
 // Guion, imágenes, viñetas y voz consumen IA: exigen correo confirmado (freno a cuentas falsas).
 aiRouter.use(requireVerifiedEmail);
+// App Store 5.1.2(i): permiso explícito antes de enviar textos/imágenes a proveedores de IA de terceros.
+aiRouter.use(requireAiConsent);
+// Normas de la comunidad: se rechazan peticiones con contenido prohibido antes de gastar cupo o llamar a la IA.
+aiRouter.use((req, _res, next) => {
+  try {
+    assertAllowed(...collectText(req.body));
+    next();
+  } catch (e) {
+    next(e);
+  }
+});
 aiRouter.use(rateLimit({
   windowMs: 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => req.user?.id ?? "anon", // por usuario, no por IP (redes compartidas / móviles)

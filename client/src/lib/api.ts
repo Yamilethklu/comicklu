@@ -27,6 +27,10 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     if (path === "/api/auth/logout") await setToken(null);
     if (res.status === 401 && path !== "/api/auth/login") await setToken(null);
   }
+  // La IA necesita permiso explícito (App Store 5.1.2): se abre el aviso de consentimiento.
+  if (res.status === 428 && data?.code === "consent_required" && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("comicklu:consent-required"));
+  }
   if (!res.ok) throw new ApiError(res.status, data?.message ?? "Algo salió mal. Intenta de nuevo.", data);
   return data as T;
 }

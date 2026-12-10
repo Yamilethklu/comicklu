@@ -128,6 +128,12 @@ export function Footer() {
         <Logo />
         <p>© {new Date().getFullYear()} ComicKlu. Los pagos se procesan con Stripe; nunca vemos los datos de tu tarjeta.</p>
       </div>
+      <nav className="mt-4 flex flex-wrap gap-x-4 gap-y-2 font-bold" aria-label="Legal">
+        <Link href="/privacidad" className="hover:underline">Aviso de privacidad</Link>
+        <Link href="/terminos" className="hover:underline">Términos</Link>
+        <Link href="/normas" className="hover:underline">Normas de la comunidad</Link>
+        <Link href="/soporte" className="hover:underline">Soporte</Link>
+      </nav>
     </footer>
   );
 }
@@ -137,6 +143,12 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
     <div className="min-h-screen">
       <Nav />
       <main className={`mx-auto animate-pop px-4 py-8 ${wide ? "max-w-7xl" : "max-w-6xl"}`}>{children}</main>
+      <nav className="mx-auto flex max-w-6xl flex-wrap gap-x-4 gap-y-1 px-4 pb-8 text-xs font-semibold text-ink/60" aria-label="Legal">
+        <Link href="/privacidad" className="hover:underline">Privacidad</Link>
+        <Link href="/terminos" className="hover:underline">Términos</Link>
+        <Link href="/normas" className="hover:underline">Normas</Link>
+        <Link href="/soporte" className="hover:underline">Soporte</Link>
+      </nav>
     </div>
   );
 }
