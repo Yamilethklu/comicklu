@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse">
+      <circle cx="18" cy="18" r="5" fill="#2a2550"/>
+    </pattern>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#211c45"/><stop offset="1" stop-color="#110e24"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#dots)" opacity="0.9"/>
+  <!-- ráfaga -->
+  <polygon fill="#ff4d8d" points="512,92 566,232 700,150 676,300 840,272 748,398 900,470 748,540 836,690 676,654 690,820 560,720 512,880 464,720 334,820 348,654 188,690 276,540 124,470 276,398 184,272 348,300 324,150 458,232"/>
+  <!-- globo de diálogo -->
+  <path d="M512 214 C 726 214 856 330 856 476 C 856 622 726 738 512 738 C 470 738 432 734 396 726 L 262 822 L 292 700 C 210 652 168 568 168 476 C 168 330 298 214 512 214 Z"
+        fill="#ffd23f" stroke="#16132b" stroke-width="30" stroke-linejoin="round"/>
+  <!-- K -->
+  <g fill="#16132b">
+    <rect x="390" y="330" width="78" height="300" rx="8"/>
+    <polygon points="430,530 588,330 690,330 548,494"/>
+    <polygon points="500,446 690,630 585,630 430,480"/>
+  </g>
+  <!-- brillo -->
+  <path d="M262 420 C 270 350 330 296 404 272" fill="none" stroke="#fff6c9" stroke-width="22" stroke-linecap="round"/>
+</svg>
