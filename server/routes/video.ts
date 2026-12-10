@@ -3,7 +3,8 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { comics, panels, renders, assets } from "../../shared/schema";
 import { requireAuth } from "../auth";
-import { consume } from "../usage";
+import { z } from "zod";
+import { consume, reserveVideoExport } from "../usage";
 import { renderComicVideo } from "../video";
 import { httpError } from "../ssrf";
 
@@ -62,6 +63,28 @@ export function startRenderWorker() {
   // Revisar cada 5 segundos si hay nuevos renders en cola
   setInterval(() => void processQueue(), 5_000);
 }
+
+/**
+ * Autoriza un video animado compuesto en el navegador (Pro 5, Premium 40 al mes; Gratis no incluye).
+ * Es el camino que funciona en Vercel: el servidor solo controla el cupo, sin render ni costos nuevos.
+ * `key` identifica un intento: si la grabación falla y se reintenta con la misma clave no se descuenta otra vez.
+ */
+videoRouter.post("/video/reserve", async (req, res) => {
+  const b = z.object({
+    key: z.string().regex(/^[A-Za-z0-9_-]{16,62}$/, "Clave de exportación inválida."),
+    source: z.enum(["studio", "generator"]),
+    comicId: z.coerce.number().int().positive().optional(),
+  }).parse(req.body);
+  if (b.comicId) {
+    const [c] = await db.select({ id: comics.id }).from(comics).where(and(eq(comics.id, b.comicId), eq(comics.userId, req.user!.id)));
+    if (!c) throw httpError(404, "Historieta no encontrada.");
+  }
+  const r = await reserveVideoExport(req.user!, b.key, b.source, b.comicId);
+  if (!r.ok) {
+    return res.status(402).json({ message: `Usaste tus ${r.limit} videos de este mes. Mejora tu plan o espera al próximo mes.`, used: r.used, limit: r.limit });
+  }
+  res.json(r);
+});
 
 videoRouter.post("/comics/:id/video", async (req, res) => {
   // Un proceso HTTP de Vercel no puede alojar el worker de FFmpeg permanente.

@@ -419,10 +419,40 @@ async function openaiVoice(text: string, voice: VoiceName): Promise<AudioResult>
   return { buf: Buffer.from(await r.arrayBuffer()), ext: "mp3" };
 }
 
+/** Idiomas de MeloTTS en Workers AI. */
+const MELO_LANGS = new Set(["en", "es", "fr", "zh", "ja", "ko"]);
+
+/**
+ * Voz con Cloudflare Workers AI (MeloTTS), la misma cuenta que ya genera texto e imágenes.
+ * Funciona en Vercel (espeak-ng no existe allí). Responde MP3, en JSON base64 o binario según la API.
+ */
+export async function cloudflareVoice(text: string, language?: string | null): Promise<AudioResult> {
+  const lang = langCode(language).slice(0, 2);
+  const model = process.env.CLOUDFLARE_TTS_MODEL || "@cf/myshell-ai/melotts";
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
+    method: "POST",
+    headers: { authorization: "Bearer " + process.env.CLOUDFLARE_AI_TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: text, lang: MELO_LANGS.has(lang) ? lang : "es" }),
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!res.ok) throw new Error(`Cloudflare voz HTTP ${res.status}: ${sanitizeProviderError(await res.text())}`);
+  let buf: Buffer;
+  if ((res.headers.get("content-type") ?? "").includes("json")) {
+    const j = await res.json() as { result?: { audio?: string }; audio?: string };
+    const b64 = j.result?.audio ?? j.audio;
+    if (!b64) throw new Error("Cloudflare voz: respuesta sin audio");
+    buf = Buffer.from(b64, "base64");
+  } else buf = Buffer.from(await res.arrayBuffer());
+  const ext = sniffAudio(buf);
+  if (!ext) throw new Error("Cloudflare voz: la respuesta no es audio");
+  return { buf, ext };
+}
+
 export async function generateVoice(text: string, voice: VoiceName, language?: string | null): Promise<AudioResult> {
   const steps: Step<AudioResult>[] = [];
   if (env.aiProvider === "openai") steps.push(["openai", () => openaiVoice(text, voice)]);
   else {
+    if (process.env.CLOUDFLARE_AI_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) steps.push(["cloudflare-voz", () => cloudflareVoice(text, language)]);
     if (env.pollinations.enabled) steps.push(["pollinations", () => pollinationsVoice(text, voice)]);
     steps.push(["espeak", () => espeakVoice(text, voice, language)]);
   }

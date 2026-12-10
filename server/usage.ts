@@ -91,29 +91,44 @@ export type PdfReservation =
  * - Nunca cobra excedentes: si no queda cupo devuelve ok=false.
  */
 export async function reservePdfExport(user: User, key: string, source: "studio" | "generator", comicId?: number): Promise<PdfReservation> {
+  return reserveExport(user, "pdf", key, source, comicId);
+}
+
+/**
+ * Autoriza un video animado con el cupo mensual del plan (metric = 'video'), con las mismas garantías
+ * que el PDF: atómico, idempotente por `key` y sin cobrar excedentes. El registro del intento reutiliza
+ * la tabla `pdf_exports` con `source = "video:<origen>"` para no exigir una migración nueva.
+ */
+export async function reserveVideoExport(user: User, key: string, source: "studio" | "generator", comicId?: number): Promise<PdfReservation> {
+  return reserveExport(user, "video", key, source, comicId);
+}
+
+async function reserveExport(user: User, metric: "pdf" | "video", key: string, source: "studio" | "generator", comicId?: number): Promise<PdfReservation> {
   const plan = PLANS[effectivePlan(user)];
-  const limit = plan.limits.monthly.pdf;
+  const limit = plan.limits.monthly[metric];
   if (user.role === "admin") return { ok: true, reason: "admin", used: 0, limit: Number.MAX_SAFE_INTEGER };
   const month = currentMonth();
-  if (comicId) {
+  if (metric === "pdf" && comicId) {
     const [paid] = await db.select({ id: pdfOrders.id }).from(pdfOrders)
       .where(and(eq(pdfOrders.comicId, comicId), eq(pdfOrders.userId, user.id))).limit(1);
     if (paid) return { ok: true, reason: "purchased", used: 0, limit };
   }
+  if (limit <= 0) throw new LimitError(`Tu plan ${plan.name} no incluye ${METRIC_LABEL[metric]}. Mejora tu plan para usarlo.`);
+  // La clave se separa por tipo para que un PDF y un video nunca compartan intento.
+  const scopedKey = metric === "pdf" ? key : `v.${key}`.slice(0, 64);
   return db.transaction(async (tx) => {
     // Registrar primero el intento: si la clave ya existe, es un reintento y no se descuenta otra vez.
     const inserted = await tx.insert(pdfExports)
-      .values({ userId: user.id, comicId: comicId ?? null, month, idempotencyKey: key, source })
+      .values({ userId: user.id, comicId: comicId ?? null, month, idempotencyKey: scopedKey, source: metric === "pdf" ? source : `video:${source}` })
       .onConflictDoNothing().returning({ id: pdfExports.id, month: pdfExports.month });
     const current = async () => {
       const [r] = await tx.select({ n: usage.count }).from(usage)
-        .where(and(eq(usage.userId, user.id), eq(usage.month, month), eq(usage.metric, "pdf")));
+        .where(and(eq(usage.userId, user.id), eq(usage.month, month), eq(usage.metric, metric)));
       return r?.n ?? 0;
     };
     if (!inserted.length) return { ok: true as const, reason: "reused" as const, used: await current(), limit };
-    if (limit <= 0) throw new LimitError(`Tu plan ${plan.name} no incluye descargas PDF.`);
     const res = await tx.execute(sql`
-      INSERT INTO usage (user_id, month, metric, count) VALUES (${user.id}, ${month}, 'pdf', 1)
+      INSERT INTO usage (user_id, month, metric, count) VALUES (${user.id}, ${month}, ${metric}, 1)
       ON CONFLICT (user_id, month, metric)
       DO UPDATE SET count = usage.count + 1 WHERE usage.count < ${limit}
       RETURNING count`);

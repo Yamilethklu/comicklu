@@ -12,6 +12,7 @@ import { sendMail } from "../mail";
 import { getStripe } from "../stripe";
 import { deleteMedia } from "../files";
 import { PLANS } from "../../shared/plans";
+import { referenceImageEnabled } from "../ai";
 import { effectivePlan, getUsage, comicCount } from "../usage";
 
 export const authRouter = Router();
@@ -174,8 +175,9 @@ configRouter.get("/", (_req, res) => {
     plans: PLANS,
     stripe: checkoutEnabled(),
     ai: aiEnabled(),
-    referenceImages: !!env.openaiKey,
-    video: !process.env.VERCEL,
+    referenceImages: referenceImageEnabled(), // Cloudflare FLUX.2 klein u OpenAI
+    video: true, // video compuesto en el navegador (funciona también en Vercel)
+    videoServer: !process.env.VERCEL,
     mail: mailEnabled(),
     yearly: {
       pro: !!env.prices.pro.year,
