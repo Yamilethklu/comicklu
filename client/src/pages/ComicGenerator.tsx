@@ -220,9 +220,18 @@ export default function ComicGenerator() {
     if (artMode === "panels") {
       const storyPages = pagesFromPlan(p);
       const covers: ImagePage[] = [];
-      if (withFront) { setProgress("Ilustrando portada…"); covers.push({ ...(await renderImagePage({ idea: `${quick ? p.title : bookTitle}. ${p.characters}`, cover: "front", pageNumber: 1, totalPages: 1 })), title: quick ? p.title : bookTitle }); }
+      // Si la portada falla, el libro sigue: las viñetas no dependen de ella y la portada se puede regenerar después.
+      if (withFront) {
+        setProgress("Ilustrando portada…");
+        try { covers.push({ ...(await renderImagePage({ idea: `${quick ? p.title : bookTitle}. ${p.characters}`, cover: "front", pageNumber: 1, totalPages: 1 })), title: quick ? p.title : bookTitle }); }
+        catch (e) { setError(`Portada no generada: ${errMsg(e)} Las viñetas continúan.`); }
+      }
       const backPages: ImagePage[] = [];
-      if (withBack) { setProgress("Ilustrando contraportada…"); backPages.push(await renderImagePage({ idea: `Back cover illustration for ${p.title}. ${p.characters}`, cover: "back", pageNumber: 1, totalPages: 1 })); }
+      if (withBack) {
+        setProgress("Ilustrando contraportada…");
+        try { backPages.push(await renderImagePage({ idea: `Back cover illustration for ${p.title}. ${p.characters}`, cover: "back", pageNumber: 1, totalPages: 1 })); }
+        catch (e) { setError(`Contraportada no generada: ${errMsg(e)}`); }
+      }
       patchChapter(chapterId, { pages: [...covers, ...storyPages, ...backPages], summary, characters: p.characters });
       setSel({ pageId: storyPages[0].id, panel: 0 }); setPicked(new Set());
       await renderPanels(storyPages.flatMap((pg) => pg.panels.map((x) => ({ pageId: pg.id, panelId: x.id }))));
@@ -233,11 +242,14 @@ export default function ComicGenerator() {
         ...(withBack ? [{ idea: `Back cover illustration for ${p.title}. ${p.characters}`, cover: "back" as const }] : []),
       ];
       const done: BookPage[] = [];
+      let failed = 0;
       patchChapter(chapterId, { pages: [], summary, characters: p.characters });
       for (let i = 0; i < tasks.length; i++) {
         if (stopRef.current) break;
         setProgress(`Ilustrando página ${i + 1} de ${tasks.length}…`);
-        const page = await renderImagePage({ ...tasks[i], pageNumber: i + 1, totalPages: tasks.length });
+        let page: ImagePage;
+        try { page = await renderImagePage({ ...tasks[i], pageNumber: i + 1, totalPages: tasks.length }); }
+        catch (e) { failed++; setError(`Página ${i + 1} no generada: ${errMsg(e)}`); continue; }
         const storyIndex = i - (withFront ? 1 : 0);
         if (!page.cover) page.lettering = p.lettering[storyIndex] || [];
         if (page.cover === "front") page.title = quick ? p.title : bookTitle;
@@ -245,7 +257,7 @@ export default function ComicGenerator() {
         patchChapter(chapterId, { pages: [...done] });
         if (i === 0) setSel({ pageId: page.id, panel: 0 });
       }
-      setProgress("Páginas generadas.");
+      setProgress(failed ? `${tasks.length - failed} de ${tasks.length} páginas generadas. Las que fallaron no se cobraron.` : "Páginas generadas.");
     }
   });
 
@@ -517,7 +529,7 @@ export default function ComicGenerator() {
               {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}{busy ? "Ilustrando tu historia…" : "Generar cómic completo"}
             </button>
           )}
-          {me?.limits && <p className="text-xs font-semibold">Imágenes disponibles este mes: {Number.isFinite(imagesLeft()) ? imagesLeft() : "ilimitadas"}.</p>}
+          {me?.limits && <p className="text-xs font-semibold">Imágenes disponibles este mes: {Number.isFinite(imagesLeft()) ? imagesLeft() : "Ilimitado"}.</p>}
           <p className="text-xs">Consume 1 guion por historia o capítulo y 1 imagen por {artMode === "panels" ? "viñeta" : "página"}. Las imágenes se piden sin texto; los diálogos se rotulan aparte y son editables. Si una viñeta falla no se cobra.</p>
           <ErrorNote message={error} />
         </form>

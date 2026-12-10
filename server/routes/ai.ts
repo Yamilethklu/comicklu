@@ -11,6 +11,7 @@ import { consume, currentMonth, effectivePlan, once } from "../usage";
 import { saveBuffer } from "../files";
 import { httpError } from "../ssrf";
 import { STYLES } from "../../shared/plans";
+import { explainImageError } from "../reference-image";
 import { normalizeBookPlan, bookPlanSystemPrompt, MAX_SCENE_PANELS } from "../book-plan";
 
 export const aiRouter = Router();
@@ -159,7 +160,7 @@ aiRouter.post("/image", async (req, res) => {
     if (refundReference) await refundReference();
     console.error("[ai/image]", (e as Error).message);
     if (isClientError(e)) throw e;
-    throw httpError(502, "No se pudo generar la imagen. Intenta de nuevo; no se descontó de tu plan.");
+    throw httpError(502, explainImageError((e as Error).message) || "No se pudo generar la imagen. Intenta de nuevo; no se descontó de tu plan.");
   }
 });
 
@@ -205,7 +206,7 @@ aiRouter.post("/page", async (req, res) => {
     if (refundReference) await refundReference();
     console.error("[ai/page]", (e as Error).message);
     if (isClientError(e)) throw e;
-    throw httpError(502, "No se pudo generar la página. No se descontó de tu plan.");
+    throw httpError(502, explainImageError((e as Error).message) || "No se pudo generar la página. No se descontó de tu plan.");
   }
 });
 
@@ -267,6 +268,6 @@ aiRouter.post("/panel", async (req, res) => {
     if (refundReference) await refundReference();
     console.error("[ai/panel]", (e as Error).message);
     if (isClientError(e)) throw e;
-    throw httpError(502, "No se pudo generar la viñeta. Las demás no cambiaron y no se descontó de tu plan.");
+    throw httpError(502, explainImageError((e as Error).message) || "No se pudo generar la viñeta. Las demás no cambiaron y no se descontó de tu plan.");
   }
 });
