@@ -6,7 +6,7 @@ import { api, errMsg } from "@/lib/api";
 import { allowNativeCheckout, openExternal } from "@/lib/native";
 import { useConfig, useMe } from "@/lib/hooks";
 import { Page, ErrorNote } from "@/components/Layout";
-import { PLANS, METRIC_LABEL, type Metric } from "@shared/plans";
+import { PLANS, METRIC_LABEL, formatLimit, isUnlimited, type Metric } from "@shared/plans";
 import type { CreditPackage, CreditBalance } from "@/lib/types";
 
 const STATUS: Record<string, string> = {
@@ -130,9 +130,9 @@ export default function Account() {
       <section className="frame mt-6 p-6" aria-labelledby="uso">
         <h2 id="uso" className="text-xl font-extrabold">Uso de este mes</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <Meter label="Cómics guardados" used={me.comics ?? 0} limit={plan.limits.comics} />
+          <Meter label="Cómics guardados" used={me.comics ?? 0} limit={me.limits?.comics ?? plan.limits.comics} />
           {(Object.keys(plan.limits.monthly) as Metric[]).map((m) => (
-            <Meter key={m} label={METRIC_LABEL[m][0].toUpperCase() + METRIC_LABEL[m].slice(1)} used={me.usage?.[m] ?? 0} limit={plan.limits.monthly[m]} />
+            <Meter key={m} label={METRIC_LABEL[m][0].toUpperCase() + METRIC_LABEL[m].slice(1)} used={me.usage?.[m] ?? 0} limit={me.limits?.monthly?.[m] ?? plan.limits.monthly[m]} />
           ))}
         </div>
         <p className="mt-4 text-xs text-ink/60">Los contadores mensuales se reinician el día 1 de cada mes (UTC).</p>
@@ -225,10 +225,10 @@ export default function Account() {
 }
 
 function Meter({ label, used, limit }: { label: string; used: number; limit: number }) {
-  const pct = limit === 0 ? 0 : Math.min(100, (used / limit) * 100);
+  const pct = limit === 0 || isUnlimited(limit) ? 0 : Math.min(100, (used / limit) * 100);
   return (
     <div>
-      <div className="flex justify-between text-sm font-bold"><span>{label}</span><span>{limit === 0 ? "No incluido" : `${used} / ${limit}`}</span></div>
+      <div className="flex justify-between text-sm font-bold"><span>{label}</span><span>{limit === 0 ? "No incluido" : `${used} / ${formatLimit(limit)}`}</span></div>
       <div className="mt-1 h-3 overflow-hidden rounded-full border-2 border-ink bg-white" role="progressbar" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit} aria-label={label}>
         <div className={`h-full ${pct >= 100 ? "bg-pop" : "bg-zap"}`} style={{ width: `${pct}%` }} />
       </div>

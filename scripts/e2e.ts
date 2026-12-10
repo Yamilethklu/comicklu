@@ -85,6 +85,20 @@ try {
   r = await api("GET", "/api/admin/summary"); assert.equal(r.status, 403); ok("un cliente no accede a estadísticas privadas");
   r = await api("GET", "/api/admin/feedback"); assert.equal(r.status, 403); ok("un cliente no modera opiniones");
 
+  // --- Cupos PDF compartidos (Gratis = 2 al mes), idempotencia y concurrencia
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.limits.monthly.pdf, 2); assert.equal(r.json.usage.pdf, 0); ok("Gratis incluye 2 PDF al mes");
+  const k1 = "e2e_pdf_key_0000000001", k2 = "e2e_pdf_key_0000000002";
+  r = await api("POST", "/api/billing/pdf/reserve", { key: k1, source: "generator" }); assert.equal(r.status, 200); assert.equal(r.json.used, 1);
+  r = await api("POST", "/api/billing/pdf/reserve", { key: k1, source: "generator" }); assert.equal(r.status, 200);
+  assert.equal(r.json.reason, "reused"); assert.equal(r.json.used, 1); ok("reintento con la misma clave no descuenta otra descarga");
+  r = await api("POST", "/api/billing/pdf/reserve", { key: "corta", source: "studio" }); assert.equal(r.status, 400); ok("clave PDF inválida rechazada");
+  const burst = await Promise.all([k2, "e2e_pdf_key_0000000003", "e2e_pdf_key_0000000004"].map((key) =>
+    api("POST", "/api/billing/pdf/reserve", { key, source: "studio" })));
+  assert.equal(burst.filter((x) => x.status === 200).length, 1); assert.equal(burst.filter((x) => x.status === 402).length, 2);
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.usage.pdf, 2); ok("cupo PDF atómico bajo concurrencia (nunca supera 2)");
+  r = await api("POST", "/api/billing/pdf/reserve", { key: "e2e_pdf_key_0000000003", source: "studio" }); assert.equal(r.status, 402);
+  r = await api("GET", "/api/auth/me"); assert.equal(r.json.usage.pdf, 2); ok("intento rechazado no queda registrado ni descuenta");
+
   // --- comics + límites free
   r = await api("POST", "/api/comics", { title: "Mi cómic", style: "manga", panels: [{ caption: "Hola" }] });
   assert.equal(r.status, 201); const id = r.json.id; assert.equal(r.json.panels.length, 1); ok("crear cómic");
@@ -140,6 +154,11 @@ try {
   await assert.rejects(() => consume(me, "voice"), LimitError);
   for (let i = 0; i < 4; i++) await consume(me, "image");
   await assert.rejects(() => consume(me, "image"), LimitError); ok("límite mensual de imágenes (5) atómico");
+  {
+    const { once } = await import("../server/usage");
+    let calls = 0; const refundOnce = once(async () => { calls++; });
+    await Promise.all([refundOnce(), refundOnce(), refundOnce()]); assert.equal(calls, 1); ok("un reembolso se aplica exactamente una vez");
+  }
 
   // --- Stripe: checkout (sin llamar a Stripe real) y webhook firmado
   r = await api("POST", "/api/billing/portal", {}); assert.equal(r.status, 400); ok("portal sin cliente → 400");

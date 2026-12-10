@@ -18,7 +18,8 @@
     "test:storage": "node --import tsx scripts/storage-test.ts",
     "build:vercel": "vite build && esbuild server/vercel-handler.ts --bundle --platform=node --format=esm --packages=external --outfile=api/handler.mjs",
     "db:verify": "tsx scripts/verify-database.ts",
-    "test:serverless": "tsx scripts/serverless-smoke.ts"
+    "test:serverless": "tsx scripts/serverless-smoke.ts",
+    "test:reference": "tsx scripts/reference-test.ts"
   },
   "dependencies": {
     "@capacitor/app": "^8.1.2",
@@ -45,6 +46,7 @@
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sharp": "^0.35.6",
     "stripe": "^23.0.0",
     "wouter": "^3.13.0",
     "zod": "^4.6.7"

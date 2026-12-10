@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
 import { Link } from "wouter";
 import { Sparkles, Loader2 } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
@@ -64,11 +65,11 @@ export default function ComicGenerator() {
  const [panelCount,setPanelCount]=useState(6);
 
  const [pages,setPages]=useState<string[]>([]);const [pageCount,setPageCount]=useState(4);const [format,setFormat]=useState<"a4"|"letter"|"comic">("a4");const [cover,setCover]=useState(true);const [back,setBack]=useState(false);const [progress,setProgress]=useState("");const [bookTitle,setBookTitle]=useState("Mi historieta");
- async function exportBook(){try{const m=await import("@/lib/pdf");m.downloadComicPdf(await m.buildBookPdf(await Promise.all((chapterMode?chapters.flatMap(c=>c.pages):pages).map(composedSource)),format),bookTitle);}catch(e){setError(errMsg(e));}}
+ async function exportBook(){try{const m=await import("@/lib/pdf");const {result:pdf,auth}=await withPdfQuota("generator","book."+bookTitle,async()=>m.buildBookPdf(await Promise.all((chapterMode?chapters.flatMap(c=>c.pages):pages).map(composedSource)),format));m.downloadComicPdf(pdf,bookTitle);setProgress(describePdfAuth(auth));}catch(e){setError(errMsg(e));}}
  const [reference,setReference]=useState("");
  const [uploading,setUploading]=useState(false);
  async function upload(file?:File){if(!file)return;setUploading(true);setError(null);try{if(file.size>3*1024*1024)throw new Error("Máximo 3 MB");const form=new FormData();form.append("file",file);const r=await api<{url:string}>("POST","/api/uploads",form);setReference(r.url);}catch(e){setError(errMsg(e));}finally{setUploading(false);}}
- async function download(format:"png"|"jpeg"|"pdf"){try{const img=new Image();img.crossOrigin="anonymous";img.src=await composedSource(url);await img.decode();const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo exportar");ctx.drawImage(img,0,0);const blob=format==="pdf"?await import("@/lib/pdf").then(m=>m.buildPagePdf(canvas)):await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Error de exportación")),"image/"+format,0.95));const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="comicklu."+(format==="jpeg"?"jpg":format);link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}catch(e){setError(errMsg(e));}}
+ async function download(format:"png"|"jpeg"|"pdf"){try{const img=new Image();img.crossOrigin="anonymous";img.src=await composedSource(url);await img.decode();const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo exportar");ctx.drawImage(img,0,0);const blob=format==="pdf"?(await withPdfQuota("generator","page."+url,()=>import("@/lib/pdf").then(m=>m.buildPagePdf(canvas)))).result:await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Error de exportación")),"image/"+format,0.95));const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="comicklu."+(format==="jpeg"?"jpg":format);link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}catch(e){setError(errMsg(e));}}
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState<string|null>(null);
  async function generate(){

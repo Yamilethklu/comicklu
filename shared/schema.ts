@@ -206,6 +206,17 @@ export const pdfOrders = pgTable("pdf_orders", {
   paidAt: timestamp("paid_at").notNull().defaultNow(),
 }, (t) => [index("pdf_orders_comic_user_idx").on(t.comicId, t.userId)]);
 
+/** Descargas PDF incluidas en el plan. La clave idempotente evita descontar dos veces el mismo intento. */
+export const pdfExports = pgTable("pdf_exports", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  comicId: integer("comic_id").references(() => comics.id, { onDelete: "set null" }),
+  month: varchar("month").notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
+  source: text("source").notNull(), // studio | generator
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("pdf_exports_user_key_idx").on(t.userId, t.idempotencyKey), index("pdf_exports_user_month_idx").on(t.userId, t.month)]);
+
 /** Opiniones sobre ComicKlu, moderadas antes de aparecer públicamente. */
 export const siteFeedback = pgTable("site_feedback", {
   id: serial("id").primaryKey(),

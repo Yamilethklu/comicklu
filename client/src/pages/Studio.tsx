@@ -11,7 +11,8 @@ import { Nav } from "@/components/Layout";
 import { PanelEditor, type ClientPanel } from "@/components/PanelEditor";
 import { Reader } from "@/components/Reader";
 import type { ComicData, RenderRow } from "@/lib/types";
-import { STYLES, METRIC_LABEL, type StyleId, type Metric } from "@shared/plans";
+import { STYLES, METRIC_LABEL, formatLimit, type StyleId, type Metric } from "@shared/plans";
+import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
 
 type StudioComic = Omit<ComicData, "panels"> & { panels: ClientPanel[] };
 type Tab = "historia" | "vinetas" | "estilo" | "vista" | "exportar";
@@ -222,18 +223,29 @@ export default function Studio({ id }: { id: number }) {
     try {
       await save();
       if (dirty.current) throw new Error("Guarda tu historieta antes de exportarla.");
-      if (!pdfPaid) {
-        const result = await api<{ url?: string; paid?: boolean }>("POST", "/api/billing/pdf/checkout", { comicId: id });
-        if (!result.paid) {
-          if (!result.url) throw new Error("Stripe no devolvió el enlace de pago.");
-          await openExternal(result.url);
-          return;
-        }
-        setPdfPaid(true);
+      try {
+        // Primero el cupo mensual incluido en el plan (o una compra previa de este cómic).
+        const { result: full, auth } = await withPdfQuota("studio", `comic.${id}`, async () => {
+          const data = await api<ComicData>("GET", `/api/comics/${id}`);
+          return { data, pdf: await buildComicPdf(data) };
+        }, id);
+        downloadComicPdf(full.pdf, full.data.title);
+        setNotice({ msg: describePdfAuth(auth), upgrade: false });
+        refreshMe();
+        return;
+      } catch (err) {
+        // Sin cupo: ofrecer la compra individual solo si la propietaria la habilitó (PDF_EXPORT_PRICE_CENTS).
+        if (!(err instanceof ApiError && err.status === 402) || !pdfAvailable || pdfPaid) throw err;
       }
+      const result = await api<{ url?: string; paid?: boolean }>("POST", "/api/billing/pdf/checkout", { comicId: id });
+      if (!result.paid) {
+        if (!result.url) throw new Error("Stripe no devolvió el enlace de pago.");
+        await openExternal(result.url);
+        return;
+      }
+      setPdfPaid(true);
       const full = await api<ComicData>("GET", `/api/comics/${id}`);
-      const pdf = await buildComicPdf(full);
-      downloadComicPdf(pdf, full.title);
+      downloadComicPdf(await buildComicPdf(full), full.title);
     } catch (err) { fail(err); }
     finally { setPdfBusy(false); }
   };
@@ -252,7 +264,7 @@ export default function Studio({ id }: { id: number }) {
     catch (e) { fail(e); } finally { setVideoBusy(false); }
   };
 
-  const quota = (m: Metric) => `${usage[m]}/${limits.monthly[m]}`;
+  const quota = (m: Metric) => `${usage[m] ?? 0}/${formatLimit(limits.monthly[m] ?? 0)}`;
   const lastDone = renders.find((r) => r.status === "done");
   const lastFailed = renders[0]?.status === "failed" ? renders[0] : null;
   const saveLabel = { saved: "Guardado", dirty: "Cambios sin guardar…", saving: "Guardando…", error: "Error al guardar" }[saveState];
@@ -433,15 +445,15 @@ export default function Studio({ id }: { id: number }) {
               </section>
               <section className="frame p-5 md:col-span-2" aria-labelledby="h-pdf">
                 <h2 id="h-pdf" className="text-xl font-extrabold">Descarga de historieta completa en PDF</h2>
-                <p className="mt-2 text-sm text-ink/75">Puedes leer todas las viñetas en «Vista previa» sin pagar. La descarga de un PDF completo se compra una sola vez por historieta; después podrás repetir la descarga sin otro cobro.</p>
-                <p className="mt-2 text-sm font-semibold">{pdfPaid ? "Descarga desbloqueada" :
-                  pdfAvailable && pdfPrice !== null ? `Precio por historieta: US${(pdfPrice / 100).toFixed(2)}` :
-                  "Las descargas PDF de pago aún no están habilitadas."}</p>
-                <button className="btn-pop mt-4" disabled={pdfBusy || (!pdfPaid && !pdfAvailable) || comic.panels.length === 0}
+                <p className="mt-2 text-sm text-ink/75">Puedes leer todas las viñetas en «Vista previa» y descargar el JSON sin gastar descargas. Cada descarga PDF usa una de las incluidas en tu plan este mes.</p>
+                <p className="mt-2 text-sm font-semibold">{pdfPaid ? "PDF comprado: tus descargas de esta historieta no consumen cupo." :
+                  `Descargas PDF este mes: ${usage.pdf ?? 0} de ${formatLimit(limits.monthly.pdf ?? 0)}`}</p>
+                <button className="btn-pop mt-4" disabled={pdfBusy || comic.panels.length === 0}
                   onClick={handlePdf}>
                   {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                  {pdfPaid ? "Descargar PDF completo" : "Comprar descarga PDF"}
+                  Descargar PDF completo
                 </button>
+                {!pdfPaid && pdfAvailable && pdfPrice !== null && <p className="mt-2 text-xs text-ink/60">Si agotas tu cupo podrás comprar esta historieta por US${(pdfPrice / 100).toFixed(2)} (nunca se cobra automáticamente).</p>}
                 <p className="mt-2 text-xs text-ink/60">La generación de PDF no consume tus créditos ni el cupo mensual de imágenes. No incluye el archivo de video.</p>
               </section>
               <section className="frame p-5" aria-labelledby="h-video">

@@ -1,0 +1,59 @@
+# ComicKlu — Diagnóstico de estado real y matriz de hallazgos
+
+Fecha de corte: 10-dic-2026 · Base: `main` @ `2f6339f` · Rama de trabajo: `fix/p0-referencia-cuotas-pdf`
+
+Estados: **Abierto** · **Corregido** (código cambiado, sin validar en producción) · **Verificado** (con evidencia reproducible) · **Bloqueado** (falta acceso o decisión).
+
+## 1. Estado del repositorio en `main` (antes de esta rama)
+
+| Comprobación | Resultado |
+|---|---|
+| `npm ci` | OK (Node 22) |
+| `npm run check` (tsc) | OK, 0 errores |
+| `npm run build` y `npm run build:vercel` | OK |
+| `npm audit --omit=dev` | 0 vulnerabilidades |
+| `db:migrate` + `db:verify` (Postgres 16 local) | OK, 21 tablas con RLS |
+| `test:serverless`, `test:storage`, `npm test` (e2e) | OK |
+
+Conclusión: no había fallos de compilación. Los bloqueantes son de comportamiento, no de build.
+
+## 2. Matriz de hallazgos
+
+| ID | Prioridad | Hallazgo | Estado | Evidencia / siguiente paso |
+|---|---|---|---|---|
+| P0-1 | P0 | `[ai/image] Cloudflare reference HTTP 400` con FLUX.2 klein 4B | **Corregido** | Causa documentada por Cloudflare: *"All input images must be smaller than 512x512"*. Se enviaba la referencia original. Ahora se reescala a ≤504 px (PNG, sin EXIF), se ajusta width/height a 256–1920 y múltiplos de 16, y el log registra código y mensaje del proveedor sanitizados. Prueba: `npm run test:reference`. **Falta**: una generación real en producción con la referencia de Tropi (1 viñeta). |
+| P0-2 | P0 | Prompt > 2048 caracteres en FLUX.1 schnell (`/api/ai/page` admite ideas de 2400) | **Corregido** | El esquema de Cloudflare fija `maxLength: 2048`. Se recorta sin partir palabras. El prompt con referencia pone la escena primero y un bloqueo de identidad breve. |
+| P0-3 | P0 | Reembolsos: una ruta de error podía llamar dos veces | **Verificado** | `once()` garantiza un único reembolso (e2e: "un reembolso se aplica exactamente una vez"). Créditos ya eran idempotentes por `reference`. |
+| P0-4 | P0 | Errores 4xx (p. ej. cupo de referencias agotado) se mostraban como 502 genérico | **Corregido** | Se reembolsa y se devuelve el mensaje 4xx original. |
+| P0-5 | P0 | Contador `9007199254740991` visible para admin | **Corregido** | `formatLimit()` → "Ilimitado" en Cuenta, Panel y Estudio. |
+| P0-6 | P0 | Fidelidad del personaje (Tropi pierde hojas / copia la referencia) | **Abierto** | Mejora parcial: ficha (`characterDescription`) va como "Character sheet" separada de la escena. Medición real pendiente (requiere producción). |
+| P1-1 | P1 | Cuotas PDF 2/8/15 sin implementar | **Verificado** | Tabla `pdf_exports` (migración 0011, reversible), endpoint `POST /api/billing/pdf/reserve`, usado por Estudio y Generador. e2e: límite Gratis = 2, concurrencia (3 peticiones simultáneas → 1 aceptada), reintento con misma clave no descuenta, rechazo no registra. |
+| P1-2 | P1 | Rotulación: validar `book-plan` páginas × viñetas | **Abierto** | El esquema zod ya exige `pages.length === pageCount` y `lettering[i].length === panelCount`. Falta prueba con IA real. |
+| P1-3 | P1 | Persistencia de capítulos en JSON dentro de `story` (límite ~20 000) | **Abierto** | Propuesta: tablas capítulos/páginas/viñetas con migración no destructiva (fase 4). |
+| P2-1 | P2 | Video deshabilitado en Vercel | **Abierto** | Evaluar Canvas + MediaRecorder en cliente (sin servidor de render). |
+| F4 | — | Regeneración individual de viñeta | **Abierto** | Requiere guardar cada viñeta como recurso independiente (diseño §6 del documento). |
+| F5 | — | Referencias múltiples (hasta 4 en klein) | **Abierto** | El modelo admite `input_image_0..3`; ampliar tras validar P0-1 en producción. |
+| SEC | — | Auditoría pendiente (rate limiting distribuido, privacidad de medios, IAP, etc.) | **Abierto** | No se asume cerrada. |
+| ENV | — | Acceso a producción, logs de Vercel y API de Cloudflare | **Bloqueado** | La red de esta sesión no permite `comicklu.vercel.app`, `api.cloudflare.com` ni `developers.cloudflare.com`. |
+
+## 3. Decisiones de producto aplicadas (confirmar con la propietaria)
+
+1. **Cada descarga PDF consume 1 del cupo**, incluso si se repite el mismo cómic. Excepción: reintentos del mismo intento fallido (misma clave) no descuentan, y un PDF comprado por Stripe no consume cupo.
+2. **Sin cobro de excedentes**: al agotar el cupo se ofrece la compra individual solo si `PDF_EXPORT_PRICE_CENTS` está configurado; nunca se cobra automáticamente.
+3. Admin = ilimitado. Vista previa y JSON no consumen.
+
+## 4. Limitación conocida
+
+El PDF se construye en el navegador. El servidor controla la autorización y el contador, pero una persona con conocimientos técnicos podría componer un PDF por su cuenta con imágenes que ya ve en pantalla. Cerrar eso exige generar el PDF en servidor (costo de cómputo en Vercel); se deja como decisión.
+
+## 5. Despliegue y rollback
+
+- Migración `0011_pdf_exports.sql` es aditiva. Rollback: `migrations/rollback/0011_pdf_exports.down.sql` y revertir el commit en Vercel ("Promote" del despliegue anterior).
+- Nueva dependencia `sharp` (0.35.x, 0 vulnerabilidades). Verificar en el primer despliegue que la función `api/handler.mjs` carga `sharp` en Vercel (log de arranque sin `Cannot find module`).
+- Variable opcional nueva: `CLOUDFLARE_REFERENCE_MODEL` (por defecto `@cf/black-forest-labs/flux-2-klein-4b`).
+
+## 6. Prueba de aceptación mínima tras desplegar (ahorra cuota)
+
+1. Cuenta Premium con la imagen original de Tropi → generar **1 viñeta** con referencia.
+2. Revisar logs de Vercel: no debe aparecer `Cloudflare reference HTTP 400`; si aparece, el log ya incluye `ref=WxH` y el mensaje del proveedor.
+3. Exportar 1 PDF desde Estudio y 1 desde Generador en cuenta Gratis → contador 2/2; el tercero debe responder "Usaste tus 2 descargas…".

@@ -1,5 +1,7 @@
 export type PlanId = "free" | "pro" | "premium";
-export type Metric = "image" | "story" | "voice" | "video";
+export type Metric = "image" | "story" | "voice" | "video" | "pdf";
+/** Métricas que pueden cobrarse con KluCredits al agotar la cuota. El PDF nunca cobra excedentes. */
+export type ConsumableMetric = Exclude<Metric, "pdf">;
 export type Interval = "month" | "year";
 
 export interface PlanDef {
@@ -23,12 +25,13 @@ export const PLANS: Record<PlanId, PlanDef> = {
     tagline: "Para probar el estudio",
     priceMonth: 0,
     priceYear: 0,
-    limits: { comics: 3, panelsPerComic: 12, monthly: { image: 5, story: 5, voice: 0, video: 0 } },
+    limits: { comics: 3, panelsPerComic: 12, monthly: { image: 5, story: 5, voice: 0, video: 0, pdf: 2 } },
     features: [
       "3 cómics guardados en la nube",
       "Hasta 12 viñetas por cómic",
       "5 imágenes con IA al mes",
       "5 guiones con IA al mes",
+      "2 descargas PDF al mes",
       "Exportación JSON",
     ],
   },
@@ -38,13 +41,14 @@ export const PLANS: Record<PlanId, PlanDef> = {
     tagline: "Para creadores constantes",
     priceMonth: 9.99,
     priceYear: 99,
-    limits: { comics: 25, panelsPerComic: 60, monthly: { image: 100, story: 100, voice: 40, video: 5 } },
+    limits: { comics: 25, panelsPerComic: 60, monthly: { image: 100, story: 100, voice: 40, video: 5, pdf: 8 } },
     features: [
       "25 cómics guardados",
       "Hasta 60 viñetas por cómic",
       "100 imágenes con IA al mes",
       "100 guiones con IA al mes",
       "40 voces con IA al mes",
+      "8 descargas PDF al mes",
       "Videos animados: próximamente",
     ],
   },
@@ -54,13 +58,14 @@ export const PLANS: Record<PlanId, PlanDef> = {
     tagline: "Para estudios y proyectos grandes",
     priceMonth: 24.99,
     priceYear: 249,
-    limits: { comics: 200, panelsPerComic: 200, monthly: { image: 500, story: 1000, voice: 300, video: 40 } },
+    limits: { comics: 200, panelsPerComic: 200, monthly: { image: 500, story: 1000, voice: 300, video: 40, pdf: 15 } },
     features: [
       "200 cómics guardados",
       "Hasta 200 viñetas por cómic",
       "500 imágenes con IA al mes",
       "1000 guiones con IA al mes",
       "300 voces con IA al mes",
+      "15 descargas PDF al mes",
       "Personaje de referencia: hasta 20 imágenes al mes (proveedor compatible)",
       "Videos animados: próximamente",
     ],
@@ -84,4 +89,10 @@ export const METRIC_LABEL: Record<Metric, string> = {
   story: "guiones con IA",
   voice: "voces con IA",
   video: "videos",
+  pdf: "descargas PDF",
 };
+
+/** Límites enormes (cuentas admin) se muestran como «Ilimitado», nunca como 9007199254740991. */
+export const UNLIMITED_THRESHOLD = 1_000_000_000;
+export const isUnlimited = (n: number) => !Number.isFinite(n) || n >= UNLIMITED_THRESHOLD;
+export const formatLimit = (n: number) => (isUnlimited(n) ? "Ilimitado" : String(n));

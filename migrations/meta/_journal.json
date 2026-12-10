@@ -78,6 +78,13 @@
       "when": 1794238795757,
       "tag": "0010_schema_snapshot_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794240000000,
+      "tag": "0011_pdf_exports",
+      "breakpoints": true
     }
   ]
 }
