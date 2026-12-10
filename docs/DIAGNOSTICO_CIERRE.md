@@ -28,13 +28,20 @@ Conclusión: no había fallos de compilación. Los bloqueantes son de comportami
 | P0-5 | P0 | Contador `9007199254740991` visible para admin | **Corregido** | `formatLimit()` → "Ilimitado" en Cuenta, Panel y Estudio. |
 | P0-6 | P0 | Fidelidad del personaje (Tropi pierde hojas / copia la referencia) | **Abierto** | Mejora parcial: ficha (`characterDescription`) va como "Character sheet" separada de la escena. Medición real pendiente (requiere producción). |
 | P1-1 | P1 | Cuotas PDF 2/8/15 sin implementar | **Verificado** | Tabla `pdf_exports` (migración 0011, reversible), endpoint `POST /api/billing/pdf/reserve`, usado por Estudio y Generador. e2e: límite Gratis = 2, concurrencia (3 peticiones simultáneas → 1 aceptada), reintento con misma clave no descuenta, rechazo no registra. |
-| P1-2 | P1 | Rotulación: validar `book-plan` páginas × viñetas | **Abierto** | El esquema zod ya exige `pages.length === pageCount` y `lettering[i].length === panelCount`. Falta prueba con IA real. |
-| P1-3 | P1 | Persistencia de capítulos en JSON dentro de `story` (límite ~20 000) | **Abierto** | Propuesta: tablas capítulos/páginas/viñetas con migración no destructiva (fase 4). |
+| P1-2 | P1 | Rotulación: validar `book-plan` páginas × viñetas | **Verificado** (local) | `server/book-plan.ts` normaliza conteos (rellena/recorta textos y escenas; solo rechaza si faltan páginas). Pruebas `test:book` y e2e con respuestas mal contadas a propósito. Falta probar con IA real. |
+| P1-3 | P1 | Persistencia de capítulos en JSON dentro de `story` (límite ~20 000) | **Corregido** | Formato versionado v2 (página → viñetas) con migración automática desde v1 al abrir; límite ampliado a 200 000. Tablas dedicadas quedan como mejora futura. |
 | P2-1 | P2 | Video deshabilitado en Vercel | **Abierto** | Evaluar Canvas + MediaRecorder en cliente (sin servidor de render). |
-| F4 | — | Regeneración individual de viñeta | **Abierto** | Requiere guardar cada viñeta como recurso independiente (diseño §6 del documento). |
+| F4 | — | Regeneración individual de viñeta | **Verificado** (local, IA simulada) | `POST /api/ai/panel`: 1 imagen por viñeta, reembolso único si falla. Cliente v2: regenerar una o varias seleccionadas, restaurar anterior, editar escena y texto. Prueba en navegador: solo cambia la viñeta elegida y se conserva el texto. Falta prueba con IA real. |
 | F5 | — | Referencias múltiples (hasta 4 en klein) | **Abierto** | El modelo admite `input_image_0..3`; ampliar tras validar P0-1 en producción. |
 | SEC | — | Auditoría pendiente (rate limiting distribuido, privacidad de medios, IAP, etc.) | **Abierto** | No se asume cerrada. |
 | ENV | — | Acceso a producción, logs de Vercel y API de Cloudflare | **Bloqueado** | La red de esta sesión no permite `comicklu.vercel.app`, `api.cloudflare.com` ni `developers.cloudflare.com`. |
+
+## 2b. Fase 4 — libro completo
+
+- Lector tipo libro (portada sola y pliegos de 2 páginas), portadillas por capítulo y página «Fin» compuestas por software (sin cuota).
+- Portada con título compuesto por software (sin letras deformadas de la IA); portada/contraportada también en modo capítulos.
+- Guion más detallado: ficha visual de personajes y escenas con acción, expresión, plano, ambiente y luz.
+- Aviso previo de cuota: con plan Gratis (5 imágenes/mes) un libro de 2 páginas × 4 viñetas + portada necesita 9; la app avisa y propone el modo «Página completa».
 
 ## 3. Decisiones de producto aplicadas (confirmar con la propietaria)
 
