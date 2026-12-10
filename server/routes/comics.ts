@@ -26,7 +26,7 @@ const panelIn = z.object({
 const comicIn = z.object({
   title: z.string().trim().min(1, "El título es obligatorio").max(120),
   synopsis: z.string().max(2000).default(""),
-  story: z.string().max(20000).default(""),
+  story: z.string().max(200_000).default(""), // libros por capítulos v2 (JSON con viñetas independientes)
   style: z.enum(styleKeys).default("comic"),
   settings: z.object({
     tone: z.string().max(80).optional(),

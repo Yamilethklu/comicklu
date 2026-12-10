@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { db } from "../db";
-import { assets, comics } from "../../shared/schema";
+import { assets, comics, type User } from "../../shared/schema";
 import { requireAuth } from "../auth";
 import { aiEnabled } from "../env";
 import { generateImage, generateImageWithReference, referenceImageEnabled, generateJson, generateVoice, type VoiceName } from "../ai";
@@ -11,6 +11,7 @@ import { consume, currentMonth, effectivePlan, once } from "../usage";
 import { saveBuffer } from "../files";
 import { httpError } from "../ssrf";
 import { STYLES } from "../../shared/plans";
+import { normalizeBookPlan, bookPlanSystemPrompt, MAX_SCENE_PANELS } from "../book-plan";
 
 export const aiRouter = Router();
 aiRouter.use(requireAuth);
@@ -25,6 +26,15 @@ aiRouter.use(rateLimit({
 function isClientError(e: unknown): boolean {
   const status = (e as { status?: number })?.status;
   return typeof status === "number" && status >= 400 && status < 500;
+}
+
+/** Solo Premium, solo imágenes propias y solo con un proveedor compatible. */
+async function authorizeReference(user: User, referenceUrl: string): Promise<void> {
+  if (effectivePlan(user) !== "premium") throw httpError(402, "Las referencias visuales son exclusivas de Premium.");
+  const [owned] = await db.select({ id: assets.id }).from(assets)
+    .where(and(eq(assets.userId, user.id), eq(assets.url, referenceUrl), eq(assets.type, "image")));
+  if (!owned) throw httpError(403, "Referencia no autorizada.");
+  if (!referenceImageEnabled()) throw httpError(503, "La IA con referencia requiere configurar un proveedor compatible.");
 }
 
 function requireAi() {
@@ -180,17 +190,12 @@ aiRouter.post("/voice", async (req, res) => {
 aiRouter.post("/page", async (req, res) => {
   const b = z.object({ idea: z.string().trim().min(10).max(2400), pageNumber:z.number().int().min(1).max(22).optional(), totalPages:z.number().int().min(1).max(22).optional(), cover:z.enum(["front","back"]).optional(), style: z.enum(styleKeys).default("_3d"), language: z.string().trim().min(2).max(40).default("español"), panelCount: z.union([z.literal(4), z.literal(6), z.literal(8)]).default(6), referenceUrl: z.string().max(100).optional(), cleanArt: z.boolean().default(false) }).parse(req.body);
   requireAi();
-  if (b.referenceUrl) {
-    if (effectivePlan(req.user!) !== "premium") throw httpError(402, "Las referencias visuales son exclusivas de Premium.");
-    const [owned] = await db.select({id: assets.id}).from(assets).where(and(eq(assets.userId, req.user!.id), eq(assets.url,b.referenceUrl), eq(assets.type,"image")));
-    if (!owned) throw httpError(403,"Referencia no autorizada.");
-    if (!referenceImageEnabled()) throw httpError(503,"La IA con referencia requiere configurar un proveedor compatible.");
-  }
+  if (b.referenceUrl) await authorizeReference(req.user!, b.referenceUrl);
   const refund = await consume(req.user!, "image");
   let refundReference: (() => Promise<void>) | undefined;
   try {
     if (b.referenceUrl && req.user!.role !== "admin") refundReference = await reserveReference(req.user!.id);
-    const prompt = b.cover ? `Portrait illustrated comic ${b.cover} cover, ${STYLES[b.style].prompt}, professional print composition, ${b.idea}, no watermark` : `Complete portrait comic PAGE, page ${b.pageNumber||1} of ${b.totalPages||1}, exactly ${b.panelCount} distinct sequential panels in two columns, black borders and white gutters. ${STYLES[b.style].prompt}. Same recognizable characters throughout. Follow the supplied scene plan without repeating earlier events. ${b.cleanArt ? "Artwork only. No letters, words, speech bubbles, captions or typography. Leave clear space near the top of each panel for later lettering." : `Short readable speech bubbles and narration boxes in ${b.language}, correct spelling`}. No watermark. Story: ${b.idea}`;
+    const prompt = b.cover ? `Portrait illustrated comic ${b.cover} cover, ${STYLES[b.style].prompt}, professional print composition, ${b.idea}, ${b.cleanArt ? "no letters, no words, no title text, leave the top quarter calm for a title added later, " : ""}no watermark` : `Complete portrait comic PAGE, page ${b.pageNumber||1} of ${b.totalPages||1}, exactly ${b.panelCount} distinct sequential panels in two columns, black borders and white gutters. ${STYLES[b.style].prompt}. Same recognizable characters throughout. Follow the supplied scene plan without repeating earlier events. ${b.cleanArt ? "Artwork only. No letters, words, speech bubbles, captions or typography. Leave clear space near the top of each panel for later lettering." : `Short readable speech bubbles and narration boxes in ${b.language}, correct spelling`}. No watermark. Story: ${b.idea}`;
     const { buf, ext } = b.referenceUrl ? await generateImageWithReference(prompt, "portrait", b.referenceUrl) : await generateImage(prompt, "portrait");
     const url = await saveBuffer(buf, ext);
     await db.insert(assets).values({ userId: req.user!.id, type: "image", url, prompt: b.idea });
@@ -205,17 +210,63 @@ aiRouter.post("/page", async (req, res) => {
 });
 
 aiRouter.post("/book-plan", async (req, res) => {
-  const b = z.object({idea:z.string().trim().min(10).max(1800),language:z.string().max(40),pageCount:z.number().int().min(1).max(20),panelCount:z.union([z.literal(4),z.literal(6),z.literal(8)])}).parse(req.body);
+  const b = z.object({
+    idea: z.string().trim().min(10).max(1800), language: z.string().max(40),
+    pageCount: z.number().int().min(1).max(20), panelCount: z.union([z.literal(4), z.literal(6), z.literal(8)]),
+    scenes: z.boolean().default(false),
+  }).parse(req.body);
+  if (b.scenes && b.pageCount * b.panelCount > MAX_SCENE_PANELS)
+    throw httpError(400, `Con viñetas independientes se planifican hasta ${MAX_SCENE_PANELS} viñetas por petición.`);
   requireAi();
   const refund = await consume(req.user!, "story");
   try {
-    const schema = z.object({title:z.string().min(1).max(120),characters:z.string().min(1).max(600),pages:z.array(z.string().min(10).max(1200)).length(b.pageCount),lettering:z.array(z.array(z.string().max(140)).length(b.panelCount)).length(b.pageCount)});
-    const system = 'You are a comic writer. Output ONLY a JSON object with exactly these keys: {"title":"Book title","characters":"Visual character descriptions","pages":["Page 1 visual scenes"],"lettering":[["Panel 1 dialogue","Panel 2 dialogue"]]}. The pages value MUST be an array of exactly '+b.pageCount+' strings, not objects. Each string describes '+b.panelCount+' sequential panels visually, without written dialogue. The lettering array MUST have exactly '+b.pageCount+' arrays, each containing exactly '+b.panelCount+' short dialogue or narration strings (max 140 characters each, empty if silent). Keep each page under 650 characters. Write all values in '+b.language+'. Maintain continuity with any prior chapter context. Illustrate only the current chapter events; do not repeat previous chapters. Finish the current chapter, not necessarily the whole story. No markdown.';
-    const result = await generateJson(system, b.idea, x => schema.parse(x), 0.3);
+    const system = bookPlanSystemPrompt(b.pageCount, b.panelCount, b.language, b.scenes);
+    const result = await generateJson(system, b.idea, (x) => normalizeBookPlan(x, b.pageCount, b.panelCount, b.scenes), 0.3);
     res.json(result);
   } catch (e) {
     await refund();
     console.error("[ai/book-plan]", (e as Error).message);
     throw httpError(502, "No se pudo preparar el guion del libro. No se descontó de tu plan.");
+  }
+});
+
+/** Orientación de la imagen según la celda de la viñeta en una página vertical de 2 columnas. */
+const PANEL_ORIENTATION = { 4: "portrait", 6: "square", 8: "landscape" } as const;
+
+/**
+ * Una sola viñeta como imagen independiente (Fase 4): permite regenerar una viñeta sin tocar las demás.
+ * Consume 1 imagen (y 1 referencia si se usa); si falla se reembolsa exactamente una vez.
+ * El cliente solo sustituye la imagen anterior cuando esta respuesta es correcta.
+ */
+aiRouter.post("/panel", async (req, res) => {
+  const b = z.object({
+    scene: z.string().trim().min(8, "Describe la escena de la viñeta").max(1200),
+    characters: z.string().trim().max(600).default(""),
+    style: z.enum(styleKeys).default("_3d"),
+    panelCount: z.union([z.literal(4), z.literal(6), z.literal(8)]).default(6),
+    referenceUrl: z.string().max(100).optional(),
+  }).parse(req.body);
+  requireAi();
+  if (b.referenceUrl) await authorizeReference(req.user!, b.referenceUrl);
+  const refund = await consume(req.user!, "image");
+  let refundReference: (() => Promise<void>) | undefined;
+  try {
+    if (b.referenceUrl && req.user!.role !== "admin") refundReference = await reserveReference(req.user!.id);
+    const orientation = PANEL_ORIENTATION[b.panelCount];
+    const prompt = `Single comic panel illustration, ${STYLES[b.style].prompt}. ${b.scene}. ` +
+      (b.characters ? `Characters (keep identical in every panel): ${b.characters}. ` : "") +
+      "Full-bleed artwork, no panel borders, no letters, no words, no speech bubbles, no captions, no watermark.";
+    const { buf, ext } = b.referenceUrl
+      ? await generateImageWithReference(prompt, orientation, b.referenceUrl, b.characters)
+      : await generateImage(prompt, orientation);
+    const url = await saveBuffer(buf, ext);
+    await db.insert(assets).values({ userId: req.user!.id, type: "image", url, prompt: b.scene.slice(0, 500) });
+    res.status(201).json({ url });
+  } catch (e) {
+    await refund();
+    if (refundReference) await refundReference();
+    console.error("[ai/panel]", (e as Error).message);
+    if (isClientError(e)) throw e;
+    throw httpError(502, "No se pudo generar la viñeta. Las demás no cambiaron y no se descontó de tu plan.");
   }
 });

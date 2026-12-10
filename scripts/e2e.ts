@@ -25,12 +25,24 @@ const mockAi = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url ?? "");
   if (url.includes("FALLA")) { res.statusCode = 500; return void res.end("error"); }
   if (req.method === "POST" && url.startsWith("/openai")) {
-    storyCalls++;
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (body.includes("scenes array MUST")) {
+        // Guion de libro con escenas: la IA devuelve conteos equivocados a propósito (se deben normalizar).
+        const plan = { title: "Tropi", characters: "Tropi: palm tree with green fronds, orange glasses", pages: ["Tropi despierta en la playa.", "Tropi encuentra un mapa."],
+          scenes: [["Close-up of Tropi waking up on the sand", "Wide beach shot"], []], lettering: [["¡Hola!"], ["Un mapa", "", "", "", "sobra"]] };
+        res.setHeader("content-type", "application/json");
+        return void res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] }));
+      }
+      storyCalls++;
     const good = JSON.stringify({ title: "Mi aventura", synopsis: "Una prueba", panels: [1, 2, 3, 4].map((n) => ({ caption: `Narración ${n}`, dialogue: `Ana: hola ${n}`, prompt: `scene ${n}` })) });
     // 1.ª respuesta: texto basura (debe reintentar); después JSON envuelto en un bloque de código.
     const content = storyCalls % 2 === 1 ? "Claro, aquí tienes..." : "```json\n" + good + "\n```";
     res.setHeader("content-type", "application/json");
     return void res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+    return;
   }
   if (url.startsWith("/img/")) { res.setHeader("content-type", "image/png"); return void res.end(PNG); }
   if (url.startsWith("/tts/")) { res.setHeader("content-type", "audio/mpeg"); return void res.end(fakeMp3); }
@@ -189,6 +201,23 @@ try {
   r = await api("GET", "/api/auth/me");
   assert.equal(r.json.effectivePlan, "pro"); assert.equal(r.json.limits.comics, 25); ok("webhook activa plan Pro");
   r = await api("POST", "/api/comics", { title: "Cuatro" }); assert.equal(r.status, 201); ok("Pro permite más cómics");
+
+  // --- Fase 4: guion con escenas por viñeta y viñetas independientes
+  r = await api("POST", "/api/ai/book-plan", { idea: "Tropi despierta en la playa de Veracruz", language: "español", pageCount: 2, panelCount: 4, scenes: true });
+  assert.equal(r.status, 200, r.text); assert.deepEqual(r.json.scenes.map((x: string[]) => x.length), [4, 4]);
+  assert.deepEqual(r.json.lettering.map((x: string[]) => x.length), [4, 4]); ok("guion por viñeta: conteos normalizados (2 páginas × 4)");
+  r = await api("POST", "/api/ai/book-plan", { idea: "Tropi despierta en la playa de Veracruz", language: "español", pageCount: 8, panelCount: 4, scenes: true });
+  assert.equal(r.status, 400); ok("guion por viñeta limitado a 24 viñetas por petición");
+  const beforePanel = (await api("GET", "/api/auth/me")).json.usage.image;
+  r = await api("POST", "/api/ai/panel", { scene: "Close-up of Tropi waking up on the sand", characters: "Tropi: palm tree", style: "_3d", panelCount: 4 });
+  assert.equal(r.status, 201, r.text); assert.match(r.json.url, /^\/media\//);
+  assert.equal((await api("GET", "/api/auth/me")).json.usage.image, beforePanel + 1); ok("viñeta individual: 1 imagen guardada y descontada");
+  r = await api("POST", "/api/ai/panel", { scene: "FALLA forced provider error scene", panelCount: 4 });
+  assert.equal(r.status, 502); assert.match(r.json.message, /demás no cambiaron/);
+  assert.equal((await api("GET", "/api/auth/me")).json.usage.image, beforePanel + 1); ok("viñeta fallida: se reembolsa y no se cobra");
+  r = await api("POST", "/api/ai/panel", { scene: "Tropi with reference", panelCount: 4, referenceUrl: "/media/00000000-0000-0000-0000-000000000000.png" });
+  assert.equal(r.status, 402); ok("viñeta con referencia exige Premium");
+  r = await api("POST", "/api/ai/panel", { scene: "x" }); assert.equal(r.status, 400); ok("viñeta sin escena válida → 400");
   r = await api("POST", "/api/billing/checkout", { plan: "premium" }); assert.equal(r.status, 409); assert.equal(r.json.usePortal, true); ok("checkout con suscripción activa → usar portal");
 
   // --- voz gratis (Pro): proveedor externo y respaldo local

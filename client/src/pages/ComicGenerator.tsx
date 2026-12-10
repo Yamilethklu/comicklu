@@ -1,88 +1,611 @@
-import { useState } from "react";
-import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { Sparkles, Loader2 } from "lucide-react";
+import { Sparkles, Loader2, RefreshCw, Undo2, Square, Save, FolderOpen, Download, BookOpen, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
 import { mediaUrl } from "@/lib/native";
 import { Page, ErrorNote } from "@/components/Layout";
 import { STYLES, type StyleId } from "@shared/plans";
+import { withPdfQuota, describePdfAuth } from "@/lib/pdfQuota";
+import { useMe } from "@/lib/hooks";
+import { useQueryClient } from "@tanstack/react-query";
+import { isUnlimited } from "@shared/plans";
+import {
+  allPages, bookSequence, composePage, MAX_SCENE_PANELS, missingPanels, newChapter, newPanel, PAGE_SIZE, panelAt, parseBook, serializeBook, uid,
+  type BookPage, type BookV2, type Chapter, type ImagePage, type Panel, type PanelCount, type PanelPage, type PrintFormat, type TextKind, type TextSize,
+} from "@/lib/book";
+
+const LIBRARY_MARK = "ComicKlu · Libro por capítulos";
+type ArtMode = "panels" | "page";
+interface Plan { title: string; characters: string; pages: string[]; lettering: string[][]; scenes?: string[][] }
+interface Selection { pageId: string; panel: number }
+
+const resolve = (u: string) => mediaUrl(u);
+
+/** Vista previa fiel: el mismo canvas que se exporta. Un clic selecciona la viñeta. */
+function PagePreview({ page, format, panelCount, highlight, onPick }: { page: BookPage; format: PrintFormat; panelCount: PanelCount; highlight?: number; onPick: (i: number) => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const key = JSON.stringify(page) + format + panelCount + highlight;
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => {
+      if (!ref.current) return;
+      composePage(page, { format, panelCount, resolve, highlight }, ref.current)
+        .then(() => alive && setFailed(null))
+        .catch((e) => alive && setFailed(errMsg(e)));
+    }, 80);
+    return () => { alive = false; window.clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return (
+    <div>
+      <canvas ref={ref} className="w-full cursor-pointer border-2 border-ink bg-white" aria-label="Vista previa de la página"
+        onClick={(e) => {
+          if (page.kind !== "panels") return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const [W, H] = PAGE_SIZE[format];
+          const i = panelAt(page.panels.length, W, H, ((e.clientX - rect.left) / rect.width) * W, ((e.clientY - rect.top) / rect.height) * H);
+          if (i >= 0) onPick(i);
+        }} />
+      {failed && <p role="alert" className="mt-2 text-sm font-semibold text-pop">{failed}</p>}
+    </div>
+  );
+}
+
 export default function ComicGenerator() {
- const [idea,setIdea]=useState("");
- const [chapterMode,setChapterMode]=useState(false);
- const [chapters,setChapters]=useState<{title:string;idea:string;count:number;pages:string[];summary:string;positions?:Record<string,number[]>;horizontal?:Record<string,number[]>;lettering?:Record<string,string[]>}[]>([{title:"Capítulo 1",idea:"",count:2,pages:[],summary:""}]);
- const [active,setActive]=useState(0);
- const [quickHorizontal,setQuickHorizontal]=useState<Record<string,number[]>>({});
- const [quickPositions,setQuickPositions]=useState<Record<string,number[]>>({});
- const [quickLettering,setQuickLettering]=useState<Record<string,string[]>>({});
- const [url,setUrl]=useState("");
- const selectedChapter=chapters.findIndex(c=>c.pages.includes(url));
- const lettering=chapterMode?(chapters[selectedChapter]?.lettering?.[url]||[]):(quickLettering[url]||[]);
- function positionsFor(src:string){return chapterMode?chapters.find(c=>c.pages.includes(src))?.positions?.[src]||[]:quickPositions[src]||[];}
- function horizontalFor(src:string){return chapterMode?chapters.find(c=>c.pages.includes(src))?.horizontal?.[src]||[]:quickHorizontal[src]||[];}
- function moveHorizontal(j:number,v:number){const next=[...horizontalFor(url)];next[j]=v;if(chapterMode&&selectedChapter>=0){const c=chapters[selectedChapter];patchChapter(selectedChapter,{horizontal:{...c.horizontal,[url]:next}});}else setQuickHorizontal(old=>({...old,[url]:next}));}
- function moveText(j:number,v:number){const next=[...positionsFor(url)];next[j]=v;if(chapterMode&&selectedChapter>=0){const c=chapters[selectedChapter];patchChapter(selectedChapter,{positions:{...c.positions,[url]:next}});}else setQuickPositions(old=>({...old,[url]:next}));}
- function editLettering(j:number,value:string){const next=Array.from({length:panelCount},(_,k)=>lettering[k]||"");next[j]=value;if(chapterMode&&selectedChapter>=0){const c=chapters[selectedChapter];patchChapter(selectedChapter,{lettering:{...c.lettering,[url]:next}});}else setQuickLettering(old=>({...old,[url]:next}));}
- async function letteredCanvas(src:string,lines:string[]){const img=new Image();img.crossOrigin="anonymous";img.src=src;await img.decode();const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo componer la página");ctx.drawImage(img,0,0);const w=canvas.width/2,h=canvas.height/Math.ceil(panelCount/2);for(let j=0;j<lines.length;j++){if(!lines[j]?.trim())continue;const x=(j%2)*w+w*((horizontalFor(src)[j]??9)/100),y=Math.floor(j/2)*h+h*((positionsFor(src)[j]??8)/100);const bw=w*.82,fs=Math.max(12,Math.floor(w*.045));ctx.font=`600 ${fs}px sans-serif`;const rows:string[]=[];let line="";for(const word of lines[j].split(/\s+/)){if(line&&ctx.measureText(line+" "+word).width>bw-20){rows.push(line);line=word;}else line+=(line?" ":"")+word;}if(line)rows.push(line);const bh=rows.length*fs*1.25+20;ctx.fillStyle="white";ctx.strokeStyle="#111";ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(x,y,bw,bh,12);ctx.fill();ctx.stroke();ctx.fillStyle="#111";rows.forEach((t,k)=>ctx.fillText(t,x+10,y+fs+8+k*fs*1.25,bw-20));}return canvas;}
- async function composedSource(src:string){const lines=chapterMode?chapters.find(c=>c.pages.includes(src))?.lettering?.[src]:quickLettering[src];return lines?.some(Boolean)?(await letteredCanvas(src,lines)).toDataURL("image/png"):src;}
- const [savedId,setSavedId]=useState<number|null>(null);
- const [library,setLibrary]=useState<{id:number;title:string;synopsis:string}[]>([]);
- const [saving,setSaving]=useState(false);
- async function loadLibrary(){setSaving(true);setError(null);try{const rows=await api<{id:number;title:string;synopsis:string}[]>("GET","/api/comics");setLibrary(rows.filter(c=>c.synopsis==="ComicKlu · Libro por capítulos"));}catch(e){setError(errMsg(e));}finally{setSaving(false);}}
- async function saveChapters(){setSaving(true);setError(null);try{
- const story=JSON.stringify({version:1,chapters,format,panelCount});
- if(story.length>20000)throw new Error("El proyecto supera el tamaño máximo de guardado.");
- const result=await api<{id:number}>(savedId?"PUT":"POST",savedId?"/api/comics/"+savedId:"/api/comics",{title:bookTitle.trim()||"Mi historieta",synopsis:"ComicKlu · Libro por capítulos",story,style,settings:{language,characterReferenceUrl:reference||undefined},panels:[]});
- setSavedId(result.id);setProgress("Proyecto guardado en tu cuenta");
- }catch(e){setError(errMsg(e));}finally{setSaving(false);}}
- async function openChapters(id:number){setSaving(true);setError(null);try{
- const c=await api<{title:string;synopsis:string;story:string;style:StyleId;settings:{language?:string;characterReferenceUrl?:string}}>("GET","/api/comics/"+id);
- if(c.synopsis!=="ComicKlu · Libro por capítulos")throw new Error("No es un libro por capítulos.");
- const data=JSON.parse(c.story);
- if(data.version!==1||!Array.isArray(data.chapters)||!data.chapters.length)throw new Error("Proyecto incompatible.");
- setChapters(data.chapters);setBookTitle(c.title);setStyle(c.style);setLanguage(c.settings.language||"español");setReference(c.settings.characterReferenceUrl||"");setFormat(data.format||"a4");setPanelCount(data.panelCount||6);setSavedId(id);setActive(0);setUrl(data.chapters[0].pages[0]||"");setProgress("Proyecto recuperado");
- }catch(e){setError(errMsg(e));}finally{setSaving(false);}}
- function moveChapter(i:number,delta:number){const j=i+delta;if(j<0||j>=chapters.length)return;setChapters(old=>{const next=[...old];[next[i],next[j]]=[next[j],next[i]];return next;});setActive(j);}
+  const [mode, setMode] = useState<"quick" | "chapters">("quick");
+  const [artMode, setArtMode] = useState<ArtMode>("panels");
+  const [book, setBookState] = useState<BookV2>({ version: 2, chapters: [{ ...newChapter(1), title: "Libro" }], format: "a4", panelCount: 4 });
+  const bookRef = useRef(book);
+  const setBook = useCallback((update: (b: BookV2) => BookV2) => {
+    bookRef.current = update(bookRef.current);
+    setBookState(bookRef.current);
+  }, []);
+  const [idea, setIdea] = useState("");
+  const [pageCount, setPageCount] = useState(2);
+  const [cover, setCover] = useState(true);
+  const [back, setBack] = useState(false);
+  const [bookTitle, setBookTitle] = useState("Mi historieta");
+  const [style, setStyle] = useState<StyleId>("_3d");
+  const [language, setLanguage] = useState("español");
+  const [reference, setReference] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [active, setActive] = useState(0);
+  const [sel, setSel] = useState<Selection | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<number | null>(null);
+  const [library, setLibrary] = useState<{ id: number; title: string; synopsis: string }[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const stopRef = useRef(false);
+  const [reading, setReading] = useState(false);
+  const { me } = useMe();
+  const qc = useQueryClient();
+  const imagesLeft = () => {
+    const limit = me?.limits?.monthly.image ?? 0;
+    return isUnlimited(limit) ? Infinity : Math.max(0, limit - (me?.usage?.image ?? 0));
+  };
 
- function patchChapter(i:number,patch:Partial<(typeof chapters)[number]>){setChapters(old=>old.map((c,j)=>j===i?{...c,...patch}:c));}
- async function generateChapter(i:number){
-  const c=chapters[i];if(!c||busy||c.idea.trim().length<10)return;
-  setBusy(true);setError(null);setActive(i);
-  try{
-   const context=chapters.slice(0,i).map(x=>x.title+": "+(x.summary||x.idea)).join(" ").slice(-900);
-   const plan=await api<{title:string;characters:string;pages:string[];lettering?:string[][]}>("POST","/api/ai/book-plan",{idea:(c.title+": "+c.idea+"\nContinuidad anterior: "+context).slice(0,1800),language,pageCount:c.count,panelCount});
-   const done:string[]=[];const letters:Record<string,string[]>={};patchChapter(i,{pages:[],lettering:{},positions:{},horizontal:{},summary:plan.pages.join(" ").slice(0,900)});
-   for(let j=0;j<plan.pages.length;j++){
-    setProgress("Capítulo "+(i+1)+" · página "+(j+1)+" de "+c.count);
-    const result=await api<{url:string}>("POST","/api/ai/page",{idea:(plan.characters+". "+plan.pages[j]).slice(0,2400),style,language,panelCount,pageNumber:j+1,totalPages:c.count,referenceUrl:reference||undefined,cleanArt:true});
-    done.push(mediaUrl(result.url));letters[done[done.length-1]]=plan.lettering?.[j]||[];patchChapter(i,{pages:[...done],lettering:{...letters}});setUrl(done[0]);
-   }
-   setProgress("Capítulo generado");
-  }catch(e){setError(errMsg(e));}finally{setBusy(false);}
- }
+  const { format, panelCount } = book;
+  const pages = allPages(book);
+  const selectedPage = pages.find((p) => p.id === sel?.pageId) ?? pages[0];
+  const selectedPanel = selectedPage?.kind === "panels" && sel?.pageId === selectedPage.id ? selectedPage.panels[sel.panel] : undefined;
 
- const [style,setStyle]=useState<StyleId>("_3d");
- const [language,setLanguage]=useState("español");
- const [panelCount,setPanelCount]=useState(6);
+  // Aviso antes de salir con cambios sin guardar
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
 
- const [pages,setPages]=useState<string[]>([]);const [pageCount,setPageCount]=useState(4);const [format,setFormat]=useState<"a4"|"letter"|"comic">("a4");const [cover,setCover]=useState(true);const [back,setBack]=useState(false);const [progress,setProgress]=useState("");const [bookTitle,setBookTitle]=useState("Mi historieta");
- async function exportBook(){try{const m=await import("@/lib/pdf");const {result:pdf,auth}=await withPdfQuota("generator","book."+bookTitle,async()=>m.buildBookPdf(await Promise.all((chapterMode?chapters.flatMap(c=>c.pages):pages).map(composedSource)),format));m.downloadComicPdf(pdf,bookTitle);setProgress(describePdfAuth(auth));}catch(e){setError(errMsg(e));}}
- const [reference,setReference]=useState("");
- const [uploading,setUploading]=useState(false);
- async function upload(file?:File){if(!file)return;setUploading(true);setError(null);try{if(file.size>3*1024*1024)throw new Error("Máximo 3 MB");const form=new FormData();form.append("file",file);const r=await api<{url:string}>("POST","/api/uploads",form);setReference(r.url);}catch(e){setError(errMsg(e));}finally{setUploading(false);}}
- async function download(format:"png"|"jpeg"|"pdf"){try{const img=new Image();img.crossOrigin="anonymous";img.src=await composedSource(url);await img.decode();const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo exportar");ctx.drawImage(img,0,0);const blob=format==="pdf"?(await withPdfQuota("generator","page."+url,()=>import("@/lib/pdf").then(m=>m.buildPagePdf(canvas)))).result:await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Error de exportación")),"image/"+format,0.95));const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="comicklu."+(format==="jpeg"?"jpg":format);link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);}catch(e){setError(errMsg(e));}}
- const [busy,setBusy]=useState(false);
- const [error,setError]=useState<string|null>(null);
- async function generate(){
-  setBusy(true);setError(null);
-  try {setPages([]);setQuickLettering({});setQuickPositions({});setQuickHorizontal({});setUrl("");setProgress("Preparando guion…");const plan=await api<{title:string;characters:string;pages:string[];lettering?:string[][]}>("POST","/api/ai/book-plan",{idea,language,pageCount,panelCount});setBookTitle(plan.title);const tasks=[...(cover?[{idea:"Title: "+plan.title+". "+plan.characters,cover:"front"}]:[]),...plan.pages.map(scene=>({idea:plan.characters+". "+scene,cover:undefined})),...(back?[{idea:"Back cover illustration for "+plan.title+". "+plan.characters,cover:"back"}]:[])];const done:string[]=[];for(let i=0;i<tasks.length;i++){setProgress("Ilustrando página "+(i+1)+" de "+tasks.length);const result=await api<{url:string}>("POST","/api/ai/page",{...tasks[i],style,language,panelCount,pageNumber:i+1,totalPages:tasks.length,referenceUrl:reference||undefined,cleanArt:true});done.push(mediaUrl(result.url));if(!tasks[i].cover){const index=i-(cover?1:0);setQuickLettering(old=>({...old,[done[done.length-1]]:plan.lettering?.[index]||[]}));}setPages([...done]);setUrl(done[0]);}setProgress("Libro generado"); }
-  catch(e){setError(errMsg(e));} finally{setBusy(false);}
- }
- return <Page><div className="mb-6 rounded-xl border-[3px] border-[#101f44] bg-[#ffe15a] p-5 text-[#101f44] shadow-[5px_5px_0_#101f44]"><Link href="/dashboard" className="btn-ghost">Mi estudio</Link><h1 className="title-comic mt-4 text-5xl">Crea tu cómic con IA</h1><p className="mt-2">1. Describe tu historia · 2. Elige el estilo y personaje · 3. Genera y descarga tu cómic.</p></div>
- <div className="grid gap-6 lg:grid-cols-2"><form className="frame space-y-4 p-5" onSubmit={e=>{e.preventDefault();if(!busy&&!chapterMode)void generate();}}>
- <div className="flex gap-2"><button type="button" disabled={busy} className="btn-sun" onClick={()=>setChapterMode(false)}>Modo rápido</button><button type="button" disabled={busy} className="btn-pop" onClick={()=>setChapterMode(true)}>Por capítulos</button></div>{chapterMode?<div className="space-y-3"><label className="block font-bold">Título del libro<input className="block w-full rounded border p-2" value={bookTitle} maxLength={120} disabled={busy||saving} onChange={e=>setBookTitle(e.target.value)}/></label><div className="flex flex-wrap gap-2"><button type="button" className="btn-pop" disabled={busy||saving} onClick={()=>void saveChapters()}>Guardar libro</button><button type="button" className="btn-sun" disabled={busy||saving} onClick={()=>void loadLibrary()}>Mis libros</button></div>{library.length>0&&<div className="space-y-1">{library.map(c=><button type="button" key={c.id} disabled={busy||saving} className="block underline" onClick={()=>{if(window.confirm("¿Abrir este libro? Guarda primero cualquier cambio pendiente."))void openChapters(c.id);}}>{c.title}</button>)}</div>}{chapters.map((c,i)=><div key={i} className="rounded-lg border-2 p-3"><button type="button" className="w-full text-left font-bold" onClick={()=>setActive(active===i?-1:i)}>Capítulo {i+1} · {c.title} {active===i?"▴":"▾"}</button>{active===i&&<div className="space-y-2 mt-2"><div className="flex gap-2"><button type="button" disabled={busy||saving||i===0} onClick={()=>moveChapter(i,-1)}>↑ Subir</button><button type="button" disabled={busy||saving||i===chapters.length-1} onClick={()=>moveChapter(i,1)}>↓ Bajar</button><button type="button" disabled={busy||saving||chapters.length===1} onClick={()=>{if(window.confirm("¿Eliminar este capítulo del libro?")){setChapters(old=>old.filter((_,j)=>j!==i));setActive(Math.max(0,i-1));setUrl("");}}}>Eliminar</button></div><input aria-label="Título del capítulo" className="w-full rounded border p-2" disabled={busy} value={c.title} onChange={e=>patchChapter(i,{title:e.target.value})}/><textarea aria-label="Historia del capítulo" className="w-full rounded border p-2" rows={5} maxLength={700} disabled={busy} value={c.idea} onChange={e=>patchChapter(i,{idea:e.target.value})} placeholder="Describe qué sucede en este capítulo"/><label>Páginas<select className="ml-2 rounded border p-2" disabled={busy} value={c.count} onChange={e=>patchChapter(i,{count:Number(e.target.value)})}>{[1,2,3,4,5,6,8,10].map(n=><option key={n}>{n}</option>)}</select></label><button type="button" className="btn-pop w-full" disabled={busy||saving||uploading||c.idea.trim().length<10} onClick={()=>void generateChapter(i)}>Generar capítulo {i+1}</button><div className="grid grid-cols-4 gap-2">{c.pages.map((src,j)=><button type="button" key={j} onClick={()=>setUrl(src)}><img src={src} alt={"Página "+(j+1)}/></button>)}</div></div>}</div>)}<button type="button" className="btn-sun" disabled={busy||chapters.length>=20} onClick={()=>{setActive(chapters.length);setChapters(old=>[...old,{title:"Capítulo "+(old.length+1),idea:"",count:2,pages:[],summary:""}]);}}>+ Agregar capítulo</button></div>:<label className="block font-bold">Tu historia<textarea className="mt-2 block w-full rounded-lg border-2 border-ink p-3" rows={7} required minLength={10} maxLength={700} value={idea} onChange={e=>setIdea(e.target.value)} placeholder="Una palmera emprendedora funda una marca de bebidas tropicales..."/></label>}
- <fieldset><legend className="mb-2 font-bold">Elige tu estilo artístico</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(STYLES).map(([id,s],i)=><button type="button" key={id} aria-pressed={style===id} onClick={()=>setStyle(id as StyleId)} className={"rounded-lg border-2 border-[#101f44] p-3 text-xs font-bold "+(style===id?"bg-[#f82b78] text-white":"bg-[#fff4ba] text-[#101f44]")}><span className="block text-xl">{["💥","✒️","🌸","🌃","🎨","👾","🌑","🎬"][i]}</span>{s.name}</button>)}</div></fieldset>
- <label className="block font-bold">Idioma<input className="block w-full rounded border p-2" required maxLength={40} value={language} onChange={e=>setLanguage(e.target.value)}/></label>
- <label className="block font-bold">Páginas de historia<select value={pageCount} onChange={e=>setPageCount(Number(e.target.value))} className="block w-full rounded border p-2">{[1,2,4,6,8,12,16,20].map(n=><option key={n}>{n}</option>)}</select></label><label className="block"><input type="checkbox" checked={cover} onChange={e=>setCover(e.target.checked)}/> Portada ilustrada</label><label className="block"><input type="checkbox" checked={back} onChange={e=>setBack(e.target.checked)}/> Contraportada</label><label className="block font-bold">Formato de impresión<select value={format} onChange={e=>setFormat(e.target.value as typeof format)} className="block w-full rounded border p-2"><option value="a4">A4</option><option value="letter">Carta</option><option value="comic">Cómic 6.625 × 10.187 pulgadas</option></select></label><label className="block font-bold">Viñetas por página<select className="block w-full rounded border p-2" value={panelCount} onChange={e=>setPanelCount(Number(e.target.value))}>{[4,6,8].map(n=><option key={n}>{n}</option>)}</select></label>
- <label className="block font-bold">Imagen de referencia (opcional)<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||uploading} className="block w-full" onChange={e=>void upload(e.target.files?.[0])}/></label>{uploading&&<p>Subiendo imagen…</p>}{reference&&<div><img src={mediaUrl(reference)} alt="Personaje de referencia" className="max-h-40 object-contain"/><button type="button" className="btn-ghost" onClick={()=>setReference("")}>Quitar referencia</button></div>}{!chapterMode&&<button className="btn-pop w-full" disabled={busy||uploading||idea.trim().length<10}>{busy?<Loader2 className="h-5 w-5 animate-spin"/>:<Sparkles className="h-5 w-5"/>}{busy?"Ilustrando tu historia…":"Generar cómic completo"}</button>}<p className="text-xs">Consume un guion y una imagen por página generada. Las ilustraciones se solicitan sin texto. Edita la rotulación después de generar.</p><ErrorNote message={error}/></form>
- <section className="frame p-4"><h2 className="font-display text-2xl">{bookTitle}</h2><p>{progress}</p>{(chapterMode?chapters.some(c=>c.pages.length):pages.length>0)&&<><button type="button" disabled={busy} className="btn-pop my-3" onClick={()=>void exportBook()}>Descargar PDF del libro</button><div className="grid grid-cols-4 gap-2">{(chapterMode?chapters.flatMap(c=>c.pages):pages).map((src,i)=><button type="button" key={i} onClick={()=>setUrl(src)} className="border-2 p-1"><img src={src} alt={"Página "+(i+1)}/><span>{i+1}</span></button>)}</div></>}{url?<><div className="relative mx-auto mt-3"><img src={url} alt="Página de cómic generada" className="w-full"/>{lettering.map((t,j)=>t&&<div key={j} className="absolute rounded-xl border border-black bg-white p-1 text-center text-[clamp(8px,1.2vw,14px)] text-black" style={{left:`${(j%2)*50+(horizontalFor(url)[j]??9)/2}%`,top:`${(Math.floor(j/2)+(positionsFor(url)[j]??8)/100)*100/Math.ceil(panelCount/2)}%`,width:"41%"}}>{t}</div>)}</div><div className="mt-4 space-y-2"><h3 className="font-bold">Diálogos y narración editables</h3>{Array.from({length:panelCount},(_,j)=><label key={j} className="block text-sm">Viñeta {j+1}<textarea disabled={busy||saving} maxLength={140} rows={2} className="block w-full rounded border p-2" value={lettering[j]||""} onChange={e=>editLettering(j,e.target.value)}/><span>Posición vertical</span><input type="range" min={3} max={65} value={positionsFor(url)[j]??8} onChange={e=>moveText(j,Number(e.target.value))}/><span>Posición horizontal</span><input type="range" min={0} max={18} value={horizontalFor(url)[j]??9} onChange={e=>moveHorizontal(j,Number(e.target.value))}/></label>)}</div><div className="mt-3 flex flex-wrap gap-2">{(["png","jpeg","pdf"] as const).map(format=><button key={format} className="btn-sun" onClick={()=>void download(format)}>{format==="jpeg"?"JPG":format.toUpperCase()}</button>)}</div><a href={url} target="_blank" rel="noreferrer" className="btn-sun mt-4">Abrir imagen para guardar o imprimir</a></>:<div className="grid min-h-80 place-items-center text-center">Tu cómic aparecerá aquí.</div>}</section></div></Page>;
+  // ---------- edición del modelo ----------
+  const mutate = (update: (b: BookV2) => BookV2) => { setBook(update); setDirty(true); };
+  const patchChapter = (id: string, patch: Partial<Chapter>) =>
+    mutate((b) => ({ ...b, chapters: b.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
+  const patchPage = (pageId: string, fn: (p: BookPage) => BookPage) =>
+    mutate((b) => ({ ...b, chapters: b.chapters.map((c) => ({ ...c, pages: c.pages.map((p) => (p.id === pageId ? fn(p) : p)) })) }));
+  const patchPanel = (pageId: string, panelId: string, patch: Partial<Panel>) =>
+    patchPage(pageId, (p) => (p.kind === "panels" ? { ...p, panels: p.panels.map((x) => (x.id === panelId ? { ...x, ...patch } : x)) } : p));
+  const findPanel = (pageId: string, panelId: string) => {
+    const page = allPages(bookRef.current).find((p) => p.id === pageId);
+    return page?.kind === "panels" ? page.panels.find((x) => x.id === panelId) : undefined;
+  };
+  const chapterOf = (pageId: string) => bookRef.current.chapters.find((c) => c.pages.some((p) => p.id === pageId));
+
+  // ---------- llamadas a la IA ----------
+  async function plan(chapterIdea: string, count: number): Promise<Plan> {
+    if (artMode === "page") {
+      return api<Plan>("POST", "/api/ai/book-plan", { idea: chapterIdea.slice(0, 1800), language, pageCount: count, panelCount });
+    }
+    // Con viñetas independientes el guion se pide por tramos para que quepa en la respuesta del modelo.
+    const chunk = Math.max(1, Math.floor(MAX_SCENE_PANELS / panelCount));
+    const out: Plan = { title: "", characters: "", pages: [], lettering: [], scenes: [] };
+    for (let start = 0; start < count; start += chunk) {
+      const n = Math.min(chunk, count - start);
+      const context = out.pages.length ? `\nAlready written pages (continue from here, do not repeat): ${out.pages.join(" ").slice(-600)}` : "";
+      const part = count > chunk ? `\nWrite pages ${start + 1} to ${start + n} of ${count}.` : "";
+      setProgress(`Preparando guion (páginas ${start + 1}–${start + n} de ${count})…`);
+      const r = await api<Plan>("POST", "/api/ai/book-plan", { idea: (chapterIdea + part + context).slice(0, 1800), language, pageCount: n, panelCount, scenes: true });
+      out.title ||= r.title; out.characters ||= r.characters;
+      out.pages.push(...r.pages); out.lettering.push(...r.lettering); out.scenes!.push(...(r.scenes ?? []));
+    }
+    return out;
+  }
+
+  function pagesFromPlan(p: Plan): PanelPage[] {
+    return p.pages.map((summary, i) => ({
+      kind: "panels", id: uid(),
+      panels: Array.from({ length: panelCount }, (_, j) => newPanel(p.scenes?.[i]?.[j] || summary, p.lettering[i]?.[j] || "")),
+    }));
+  }
+
+  /** Genera (o regenera) UNA viñeta. Solo reemplaza la imagen si la nueva llega bien. */
+  async function renderPanel(pageId: string, panelId: string): Promise<boolean> {
+    const panel = findPanel(pageId, panelId);
+    if (!panel) return false;
+    const chapter = chapterOf(pageId);
+    try {
+      const r = await api<{ url: string }>("POST", "/api/ai/panel", {
+        scene: panel.scene, characters: chapter?.characters || "", style, panelCount, referenceUrl: reference || undefined,
+      });
+      const current = findPanel(pageId, panelId);
+      patchPanel(pageId, panelId, { image: r.url, previous: current?.image ? [...(current.previous || []), current.image].slice(-3) : current?.previous });
+      return true;
+    } catch (e) {
+      setError(`Viñeta no generada: ${errMsg(e)}`);
+      return false;
+    }
+  }
+
+  async function renderPanels(targets: { pageId: string; panelId: string }[]) {
+    stopRef.current = false;
+    let ok = 0;
+    for (let k = 0; k < targets.length; k++) {
+      if (stopRef.current) { setProgress(`Detenido. ${ok} de ${targets.length} viñetas listas.`); return; }
+      setProgress(`Ilustrando viñeta ${k + 1} de ${targets.length}…`);
+      if (await renderPanel(targets[k].pageId, targets[k].panelId)) ok++;
+    }
+    setProgress(ok === targets.length ? `${ok} viñetas listas.` : `${ok} de ${targets.length} viñetas listas. Las que fallaron no se cobraron; puedes regenerarlas.`);
+  }
+
+  async function renderImagePage(task: { idea: string; cover?: "front" | "back"; pageNumber: number; totalPages: number }): Promise<ImagePage> {
+    const r = await api<{ url: string }>("POST", "/api/ai/page", {
+      idea: task.idea.slice(0, 2400), cover: task.cover, style, language, panelCount, pageNumber: task.pageNumber, totalPages: task.totalPages,
+      referenceUrl: reference || undefined, cleanArt: true,
+    });
+    return { kind: "image", id: uid(), url: r.url, prompt: task.idea, cover: task.cover, lettering: [], x: [], y: [] };
+  }
+
+  const run = async (fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true); setError(null);
+    try { await fn(); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); void qc.invalidateQueries({ queryKey: ["me"] }); }
+  };
+
+  /** Genera un capítulo (o el libro en modo rápido) sin tocar los demás capítulos. */
+  const generateChapter = (chapterId: string) => run(async () => {
+    const b = bookRef.current;
+    const index = b.chapters.findIndex((c) => c.id === chapterId);
+    const c = b.chapters[index];
+    const quick = mode === "quick";
+    const withFront = cover && (quick || index === 0);
+    const withBack = back && (quick || index === b.chapters.length - 1);
+    const text = quick ? idea : c.idea;
+    const count = quick ? pageCount : c.count;
+    if (text.trim().length < 10) throw new Error("Describe la historia con al menos una frase.");
+    if (c.pages.length && !window.confirm("Este capítulo ya tiene páginas. ¿Reemplazarlas por una versión nueva?")) return;
+    const covers = (cover && (quick || index === 0) ? 1 : 0) + (back && (quick || index === b.chapters.length - 1) ? 1 : 0);
+    const needed = covers + count * (artMode === "panels" ? panelCount : 1);
+    const left = imagesLeft();
+    if (needed > left && !window.confirm(
+      `Esta historia necesita ${needed} imágenes y te quedan ${left} este mes.` +
+      (artMode === "panels" ? ` Con «Página completa» necesitaría ${covers + count}.` : "") +
+      " Se ilustrarán las que alcancen (con KluCredits si tienes saldo) y podrás generar las faltantes después. ¿Continuar?")) return;
+    const context = b.chapters.slice(0, index).map((x) => `${x.title}: ${x.summary || x.idea}`).join(" ").slice(-900);
+    const p = await plan(quick ? text : `${c.title}: ${text}${context ? `\nContinuidad anterior: ${context}` : ""}`, count);
+    if (quick) setBookTitle(p.title);
+    const summary = p.pages.join(" ").slice(0, 900);
+
+    if (artMode === "panels") {
+      const storyPages = pagesFromPlan(p);
+      const covers: ImagePage[] = [];
+      if (withFront) { setProgress("Ilustrando portada…"); covers.push({ ...(await renderImagePage({ idea: `${quick ? p.title : bookTitle}. ${p.characters}`, cover: "front", pageNumber: 1, totalPages: 1 })), title: quick ? p.title : bookTitle }); }
+      const backPages: ImagePage[] = [];
+      if (withBack) { setProgress("Ilustrando contraportada…"); backPages.push(await renderImagePage({ idea: `Back cover illustration for ${p.title}. ${p.characters}`, cover: "back", pageNumber: 1, totalPages: 1 })); }
+      patchChapter(chapterId, { pages: [...covers, ...storyPages, ...backPages], summary, characters: p.characters });
+      setSel({ pageId: storyPages[0].id, panel: 0 }); setPicked(new Set());
+      await renderPanels(storyPages.flatMap((pg) => pg.panels.map((x) => ({ pageId: pg.id, panelId: x.id }))));
+    } else {
+      const tasks = [
+        ...(withFront ? [{ idea: `${quick ? p.title : bookTitle}. ${p.characters}`, cover: "front" as const }] : []),
+        ...p.pages.map((scene) => ({ idea: `${p.characters}. ${scene}`, cover: undefined })),
+        ...(withBack ? [{ idea: `Back cover illustration for ${p.title}. ${p.characters}`, cover: "back" as const }] : []),
+      ];
+      const done: BookPage[] = [];
+      patchChapter(chapterId, { pages: [], summary, characters: p.characters });
+      for (let i = 0; i < tasks.length; i++) {
+        if (stopRef.current) break;
+        setProgress(`Ilustrando página ${i + 1} de ${tasks.length}…`);
+        const page = await renderImagePage({ ...tasks[i], pageNumber: i + 1, totalPages: tasks.length });
+        const storyIndex = i - (withFront ? 1 : 0);
+        if (!page.cover) page.lettering = p.lettering[storyIndex] || [];
+        if (page.cover === "front") page.title = quick ? p.title : bookTitle;
+        done.push(page);
+        patchChapter(chapterId, { pages: [...done] });
+        if (i === 0) setSel({ pageId: page.id, panel: 0 });
+      }
+      setProgress("Páginas generadas.");
+    }
+  });
+
+  const regenerateSelected = () => run(async () => {
+    if (!selectedPage || selectedPage.kind !== "panels") return;
+    const ids = selectedPage.panels.filter((x) => picked.has(x.id)).map((x) => ({ pageId: selectedPage.id, panelId: x.id }));
+    await renderPanels(ids);
+  });
+  const generateMissing = () => run(async () => {
+    const targets = allPages(bookRef.current).flatMap((pg) => (pg.kind === "panels" ? pg.panels.filter((x) => !x.image).map((x) => ({ pageId: pg.id, panelId: x.id })) : []));
+    await renderPanels(targets);
+  });
+  const regenerateImagePage = (pg: ImagePage) => run(async () => {
+    if (!pg.prompt) throw new Error("Esta página antigua no guarda su descripción; genera el capítulo de nuevo para cambiarla.");
+    setProgress("Regenerando página…");
+    const fresh = await renderImagePage({ idea: pg.prompt, cover: pg.cover, pageNumber: 1, totalPages: 1 });
+    patchPage(pg.id, (old) => ({ ...(old as ImagePage), url: fresh.url }));
+    setProgress("Página regenerada; las demás no cambiaron.");
+  });
+
+  // ---------- biblioteca ----------
+  const loadLibrary = async () => {
+    setSaving(true); setError(null);
+    try { setLibrary((await api<{ id: number; title: string; synopsis: string }[]>("GET", "/api/comics")).filter((c) => c.synopsis === LIBRARY_MARK)); }
+    catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
+  };
+  const save = async () => {
+    setSaving(true); setError(null);
+    try {
+      const story = serializeBook(bookRef.current);
+      if (story.length > 200_000) throw new Error("El proyecto supera el tamaño máximo de guardado. Divide el libro en dos.");
+      const r = await api<{ id: number }>(savedId ? "PUT" : "POST", savedId ? `/api/comics/${savedId}` : "/api/comics", {
+        title: bookTitle.trim() || "Mi historieta", synopsis: LIBRARY_MARK, story, style,
+        settings: { language, characterReferenceUrl: reference || undefined }, panels: [],
+      });
+      setSavedId(r.id); setDirty(false); setProgress("Proyecto guardado en tu cuenta.");
+    } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
+  };
+  const open = async (id: number) => {
+    if (dirty && !window.confirm("Tienes cambios sin guardar. ¿Abrir otro libro de todos modos?")) return;
+    setSaving(true); setError(null);
+    try {
+      const c = await api<{ title: string; synopsis: string; story: string; style: StyleId; settings: { language?: string; characterReferenceUrl?: string } }>("GET", `/api/comics/${id}`);
+      if (c.synopsis !== LIBRARY_MARK) throw new Error("No es un libro por capítulos.");
+      const b = parseBook(c.story);
+      setBook(() => b);
+      setBookTitle(c.title); setStyle(c.style); setLanguage(c.settings.language || "español"); setReference(c.settings.characterReferenceUrl || "");
+      setSavedId(id); setDirty(false); setActive(0); setMode(b.chapters.length > 1 ? "chapters" : mode);
+      setArtMode(allPages(b).some((p) => p.kind === "panels") ? "panels" : "page");
+      const first = allPages(b)[0]; setSel(first ? { pageId: first.id, panel: 0 } : null);
+      setProgress("Proyecto recuperado.");
+    } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
+  };
+
+  // ---------- capítulos ----------
+  const moveChapter = (i: number, d: number) => mutate((b) => {
+    const j = i + d; if (j < 0 || j >= b.chapters.length) return b;
+    const next = [...b.chapters]; [next[i], next[j]] = [next[j], next[i]]; setActive(j); return { ...b, chapters: next };
+  });
+  const removeChapter = (i: number) => {
+    if (!window.confirm("¿Eliminar este capítulo del libro?")) return;
+    mutate((b) => ({ ...b, chapters: b.chapters.filter((_, j) => j !== i) })); setActive(Math.max(0, i - 1)); setSel(null);
+  };
+
+  // ---------- referencia y exportación ----------
+  const upload = async (file?: File) => {
+    if (!file) return;
+    setUploading(true); setError(null);
+    try {
+      if (file.size > 3 * 1024 * 1024) throw new Error("Máximo 3 MB");
+      const form = new FormData(); form.append("file", file);
+      setReference((await api<{ url: string }>("POST", "/api/uploads", form)).url); setDirty(true);
+    } catch (e) { setError(errMsg(e)); } finally { setUploading(false); }
+  };
+  const exportBook = () => run(async () => {
+    const m = await import("@/lib/pdf");
+    const list = bookSequence(bookRef.current, { title: bookTitle });
+    if (!list.length) throw new Error("No hay páginas para exportar.");
+    if (missing > 0 && !window.confirm(`Faltan ${missing} viñetas por ilustrar. ¿Exportar el libro de todos modos?`)) return;
+    const { result: pdf, auth } = await withPdfQuota("generator", `book.${savedId ?? bookTitle}`, async () => {
+      const urls: string[] = [];
+      for (let i = 0; i < list.length; i++) {
+        setProgress(`Componiendo página ${i + 1} de ${list.length}…`);
+        urls.push((await composePage(list[i], { format, panelCount, resolve })).toDataURL("image/jpeg", 0.92));
+      }
+      return m.buildBookPdf(urls, format);
+    });
+    m.downloadComicPdf(pdf, bookTitle); setProgress(describePdfAuth(auth));
+  });
+  const exportPage = (kind: "png" | "jpeg" | "pdf") => run(async () => {
+    if (!selectedPage) return;
+    const canvas = await composePage(selectedPage, { format, panelCount, resolve });
+    const blob = kind === "pdf"
+      ? (await withPdfQuota("generator", `page.${selectedPage.id}`, () => import("@/lib/pdf").then((m) => m.buildPagePdf(canvas)))).result
+      : await new Promise<Blob>((ok, ko) => canvas.toBlob((b) => (b ? ok(b) : ko(new Error("Error de exportación"))), `image/${kind}`, 0.95));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `comicklu.${kind === "jpeg" ? "jpg" : kind}`; a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  });
+
+  // ---------- interfaz ----------
+  const locked = busy || saving;
+  const chapter0 = book.chapters[0];
+  const storyPages = pages.filter((p) => !(p.kind === "image" && p.cover));
+  const storyNumber = (id: string) => storyPages.findIndex((p) => p.id === id) + 1;
+  const pageIndex = selectedPage ? storyNumber(selectedPage.id) - 1 : -1;
+  const pickedOnPage = selectedPage?.kind === "panels" ? selectedPage.panels.filter((x) => picked.has(x.id)).length : 0;
+  const missing = pages.reduce((n, p) => n + missingPanels(p), 0);
+  const storyPagesLimit = artMode === "panels" ? [1, 2, 3, 4, 5, 6, 8] : [1, 2, 4, 6, 8, 12, 16, 20];
+
+  if (reading) {
+    return <BookReader pages={bookSequence(book, { title: bookTitle })} format={format} panelCount={panelCount} title={bookTitle}
+      onClose={() => setReading(false)} onDownload={() => { setReading(false); void exportBook(); }} />;
+  }
+
+  return (
+    <Page>
+      <div className="mb-6 rounded-xl border-[3px] border-[#101f44] bg-[#ffe15a] p-5 text-[#101f44] shadow-[5px_5px_0_#101f44]">
+        <Link href="/dashboard" className="btn-ghost">Mi estudio</Link>
+        <h1 className="title-comic mt-4 text-5xl">Crea tu cómic con IA</h1>
+        <p className="mt-2">1. Describe tu historia · 2. Elige estilo y personaje · 3. Genera, corrige viñeta por viñeta y descarga.</p>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <form className="frame space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); if (mode === "quick") void generateChapter(chapter0.id); }}>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={locked} aria-pressed={mode === "quick"} className={mode === "quick" ? "btn-pop" : "btn-sun"} onClick={() => setMode("quick")}>Modo rápido</button>
+            <button type="button" disabled={locked} aria-pressed={mode === "chapters"} className={mode === "chapters" ? "btn-pop" : "btn-sun"} onClick={() => setMode("chapters")}>Por capítulos</button>
+          </div>
+
+          <fieldset className="rounded-lg border-2 border-ink p-3">
+            <legend className="px-1 font-bold">Cómo se ilustra</legend>
+            <label className="block"><input type="radio" name="art" disabled={locked} checked={artMode === "panels"} onChange={() => setArtMode("panels")} /> <b>Viñetas independientes</b> (recomendado): cada viñeta es una imagen; puedes regenerar solo la que no te guste. Usa 1 imagen por viñeta.</label>
+            <label className="mt-1 block"><input type="radio" name="art" disabled={locked} checked={artMode === "page"} onChange={() => setArtMode("page")} /> <b>Página completa</b> (económico): 1 imagen por página; para cambiar una viñeta se rehace la página.</label>
+          </fieldset>
+
+          <label className="block font-bold">Título del libro
+            <input className="block w-full rounded border p-2" value={bookTitle} maxLength={120} disabled={locked} onChange={(e) => { setBookTitle(e.target.value); setDirty(true); }} />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-pop" disabled={locked} onClick={() => void save()}><Save className="h-4 w-4" />Guardar libro{dirty ? " *" : ""}</button>
+            <button type="button" className="btn-sun" disabled={locked} onClick={() => void loadLibrary()}><FolderOpen className="h-4 w-4" />Mis libros</button>
+          </div>
+          {library.length > 0 && <ul className="space-y-1">{library.map((c) => <li key={c.id}><button type="button" disabled={locked} className="underline" onClick={() => void open(c.id)}>{c.title}</button></li>)}</ul>}
+
+          {mode === "quick" ? (
+            <>
+              <label className="block font-bold">Tu historia
+                <textarea className="mt-2 block w-full rounded-lg border-2 border-ink p-3" rows={6} required minLength={10} maxLength={700} value={idea} disabled={locked}
+                  onChange={(e) => setIdea(e.target.value)} placeholder="Una palmera emprendedora despierta en la playa de Veracruz y descubre un mapa de sabores..." />
+              </label>
+              <label className="block font-bold">Páginas de historia
+                <select value={pageCount} disabled={locked} onChange={(e) => setPageCount(Number(e.target.value))} className="block w-full rounded border p-2">{storyPagesLimit.map((n) => <option key={n}>{n}</option>)}</select>
+              </label>
+            </>
+          ) : (
+            <div className="space-y-3">
+              {book.chapters.map((c, i) => (
+                <div key={c.id} className="rounded-lg border-2 p-3">
+                  <button type="button" className="w-full text-left font-bold" onClick={() => setActive(active === i ? -1 : i)}>Capítulo {i + 1} · {c.title} · {c.pages.length} pág. {active === i ? "▴" : "▾"}</button>
+                  {active === i && (
+                    <div className="mt-2 space-y-2">
+                      <div className="flex gap-2 text-sm">
+                        <button type="button" disabled={locked || i === 0} onClick={() => moveChapter(i, -1)}>↑ Subir</button>
+                        <button type="button" disabled={locked || i === book.chapters.length - 1} onClick={() => moveChapter(i, 1)}>↓ Bajar</button>
+                        <button type="button" disabled={locked || book.chapters.length === 1} onClick={() => removeChapter(i)}>Eliminar</button>
+                      </div>
+                      <input aria-label="Título del capítulo" className="w-full rounded border p-2" disabled={locked} value={c.title} onChange={(e) => patchChapter(c.id, { title: e.target.value })} />
+                      <textarea aria-label="Historia del capítulo" className="w-full rounded border p-2" rows={5} maxLength={700} disabled={locked} value={c.idea} onChange={(e) => patchChapter(c.id, { idea: e.target.value })} placeholder="Describe qué sucede en este capítulo" />
+                      <label>Páginas <select className="ml-2 rounded border p-2" disabled={locked} value={c.count} onChange={(e) => patchChapter(c.id, { count: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n}>{n}</option>)}</select></label>
+                      <button type="button" className="btn-pop w-full" disabled={locked || uploading || c.idea.trim().length < 10} onClick={() => void generateChapter(c.id)}>Generar capítulo {i + 1}</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+              <button type="button" className="btn-sun" disabled={locked || book.chapters.length >= 20}
+                onClick={() => { mutate((b) => ({ ...b, chapters: [...b.chapters, newChapter(b.chapters.length + 1)] })); setActive(book.chapters.length); }}>+ Agregar capítulo</button>
+            </div>
+          )}
+
+          <label className="block"><input type="checkbox" checked={cover} disabled={locked} onChange={(e) => setCover(e.target.checked)} /> Portada ilustrada con el título del libro {mode === "chapters" && "(se crea con el capítulo 1)"}</label>
+          <label className="block"><input type="checkbox" checked={back} disabled={locked} onChange={(e) => setBack(e.target.checked)} /> Contraportada {mode === "chapters" && "(se crea con el último capítulo)"}</label>
+          <fieldset>
+            <legend className="mb-2 font-bold">Estilo artístico</legend>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(STYLES).map(([id, s], i) => (
+              <button type="button" key={id} aria-pressed={style === id} disabled={locked} onClick={() => setStyle(id as StyleId)}
+                className={"rounded-lg border-2 border-[#101f44] p-3 text-xs font-bold " + (style === id ? "bg-[#f82b78] text-white" : "bg-[#fff4ba] text-[#101f44]")}>
+                <span className="block text-xl">{["💥", "✒️", "🌸", "🌃", "🎨", "👾", "🌑", "🎬"][i]}</span>{s.name}
+              </button>))}
+            </div>
+          </fieldset>
+          <label className="block font-bold">Idioma<input className="block w-full rounded border p-2" required maxLength={40} disabled={locked} value={language} onChange={(e) => setLanguage(e.target.value)} /></label>
+          <label className="block font-bold">Formato de impresión
+            <select value={format} disabled={locked} onChange={(e) => mutate((b) => ({ ...b, format: e.target.value as PrintFormat }))} className="block w-full rounded border p-2">
+              <option value="a4">A4</option><option value="letter">Carta</option><option value="comic">Cómic 6.625 × 10.187 pulgadas</option>
+            </select>
+          </label>
+          <label className="block font-bold">Viñetas por página
+            <select className="block w-full rounded border p-2" disabled={locked || pages.length > 0} value={panelCount} onChange={(e) => mutate((b) => ({ ...b, panelCount: Number(e.target.value) as PanelCount }))}>{[4, 6, 8].map((n) => <option key={n}>{n}</option>)}</select>
+            {pages.length > 0 && <span className="text-xs font-normal">Fijo mientras el libro tenga páginas.</span>}
+          </label>
+          <label className="block font-bold">Personaje de referencia (opcional, Premium)
+            <input type="file" accept="image/png,image/jpeg,image/webp" disabled={locked || uploading} className="block w-full" onChange={(e) => void upload(e.target.files?.[0])} />
+          </label>
+          {uploading && <p>Subiendo imagen…</p>}
+          {reference && <div><img src={mediaUrl(reference)} alt="Personaje de referencia" className="max-h-40 object-contain" /><button type="button" className="btn-ghost" onClick={() => { setReference(""); setDirty(true); }}>Quitar referencia</button></div>}
+          {mode === "quick" && (
+            <button className="btn-pop w-full" disabled={locked || uploading || idea.trim().length < 10}>
+              {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}{busy ? "Ilustrando tu historia…" : "Generar cómic completo"}
+            </button>
+          )}
+          {me?.limits && <p className="text-xs font-semibold">Imágenes disponibles este mes: {Number.isFinite(imagesLeft()) ? imagesLeft() : "ilimitadas"}.</p>}
+          <p className="text-xs">Consume 1 guion por historia o capítulo y 1 imagen por {artMode === "panels" ? "viñeta" : "página"}. Las imágenes se piden sin texto; los diálogos se rotulan aparte y son editables. Si una viñeta falla no se cobra.</p>
+          <ErrorNote message={error} />
+        </form>
+
+        <section className="frame space-y-4 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-2xl">{bookTitle}</h2>
+            {busy && <button type="button" className="btn-ghost" onClick={() => { stopRef.current = true; }}><Square className="h-4 w-4" />Detener</button>}
+          </div>
+          <p aria-live="polite">{progress}</p>
+
+          {pages.length > 0 ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={locked} className="btn-pop" onClick={() => setReading(true)}><BookOpen className="h-4 w-4" />Leer como libro</button>
+                <button type="button" disabled={locked} className="btn-pop" onClick={() => void exportBook()}><Download className="h-4 w-4" />Descargar libro PDF</button>
+                {missing > 0 && <button type="button" disabled={locked} className="btn-sun" onClick={() => void generateMissing()}>Generar {missing} viñetas faltantes</button>}
+              </div>
+              <div className="grid grid-cols-5 gap-2">{pages.map((p, i) => (
+                <button type="button" key={p.id} onClick={() => setSel({ pageId: p.id, panel: 0 })} className={"border-2 p-1 text-xs font-bold " + (p.id === selectedPage?.id ? "border-pop" : "border-ink/30")}>
+                  {p.kind === "image" ? <img src={mediaUrl(p.url)} alt={`Página ${i + 1}`} /> : p.kind === "panels" ? <span className="block py-3">{p.panels.filter((x) => x.image).length}/{p.panels.length} viñetas</span> : null}
+                  {p.kind === "image" && p.cover ? (p.cover === "front" ? "Portada" : "Contra") : `Pág. ${storyNumber(p.id)}`}
+                </button>))}
+              </div>
+
+              {selectedPage && (
+                <>
+                  <PagePreview page={selectedPage} format={format} panelCount={panelCount} highlight={sel?.pageId === selectedPage.id ? sel.panel : undefined}
+                    onPick={(i) => setSel({ pageId: selectedPage.id, panel: i })} />
+                  <div className="flex flex-wrap gap-2">{(["png", "jpeg", "pdf"] as const).map((k) => <button key={k} type="button" disabled={locked} className="btn-sun" onClick={() => void exportPage(k)}>{k === "jpeg" ? "JPG" : k.toUpperCase()} de esta página</button>)}</div>
+
+                  {selectedPage.kind === "panels" ? (
+                    <div className="space-y-3 rounded-lg border-2 border-ink p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold">Página {pageIndex + 1} · toca una viñeta para editarla</h3>
+                        {pickedOnPage > 0 && <button type="button" disabled={locked} className="btn-pop" onClick={() => void regenerateSelected()}><RefreshCw className="h-4 w-4" />Regenerar {pickedOnPage} seleccionadas</button>}
+                      </div>
+                      <div className="flex flex-wrap gap-2">{selectedPage.panels.map((x, i) => (
+                        <label key={x.id} className={"flex items-center gap-1 rounded border-2 px-2 py-1 text-sm " + (sel?.panel === i ? "border-pop" : "border-ink/30")}>
+                          <input type="checkbox" checked={picked.has(x.id)} onChange={(e) => setPicked((old) => { const n = new Set(old); if (e.target.checked) n.add(x.id); else n.delete(x.id); return n; })} />
+                          <button type="button" onClick={() => setSel({ pageId: selectedPage.id, panel: i })}>Viñeta {i + 1}{x.image ? "" : " (sin imagen)"}</button>
+                        </label>))}
+                      </div>
+                      {selectedPanel && (
+                        <PanelControls panel={selectedPanel} index={sel!.panel} locked={locked}
+                          onChange={(patch) => patchPanel(selectedPage.id, selectedPanel.id, patch)}
+                          onRegenerate={() => void run(async () => { setProgress(`Regenerando viñeta ${sel!.panel + 1}…`); const ok = await renderPanel(selectedPage.id, selectedPanel.id); if (ok) setProgress("Viñeta regenerada; las demás no cambiaron."); })}
+                          onRestore={() => { const prev = [...(selectedPanel.previous || [])]; const back = prev.pop(); if (back) patchPanel(selectedPage.id, selectedPanel.id, { image: back, previous: selectedPanel.image ? [...prev] : prev }); }} />
+                      )}
+                    </div>
+                  ) : selectedPage.kind === "image" && (
+                    <ImagePageControls page={selectedPage} panelCount={panelCount} locked={locked}
+                      onChange={(fn) => patchPage(selectedPage.id, (p) => fn(p as ImagePage))} onRegenerate={() => void regenerateImagePage(selectedPage)} />
+                  )}
+                </>
+              )}
+            </>
+          ) : <div className="grid min-h-80 place-items-center text-center">Tu cómic aparecerá aquí.</div>}
+        </section>
+      </div>
+    </Page>
+  );
+}
+
+function PanelControls({ panel, index, locked, onChange, onRegenerate, onRestore }: {
+  panel: Panel; index: number; locked: boolean; onChange: (p: Partial<Panel>) => void; onRegenerate: () => void; onRestore: () => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <h4 className="font-bold">Viñeta {index + 1}</h4>
+      <label className="block text-sm font-semibold">Escena (lo que se dibuja; edítala antes de regenerar)
+        <textarea className="block w-full rounded border p-2 font-normal" rows={3} maxLength={1200} disabled={locked} value={panel.scene} onChange={(e) => onChange({ scene: e.target.value })} />
+      </label>
+      <label className="block text-sm font-semibold">Diálogo o narración
+        <textarea className="block w-full rounded border p-2 font-normal" rows={2} maxLength={220} disabled={locked} value={panel.text} onChange={(e) => onChange({ text: e.target.value })} />
+      </label>
+      <div className="grid grid-cols-2 gap-2 text-sm">
+        <label>Tipo <select className="rounded border p-1" value={panel.kind} disabled={locked} onChange={(e) => onChange({ kind: e.target.value as TextKind })}><option value="speech">Globo</option><option value="caption">Narración</option></select></label>
+        <label>Tamaño <select className="rounded border p-1" value={panel.size} disabled={locked} onChange={(e) => onChange({ size: e.target.value as TextSize })}><option value="s">Pequeño</option><option value="m">Mediano</option><option value="l">Grande</option></select></label>
+        <label>Horizontal <input type="range" min={0} max={100} value={panel.x} disabled={locked} onChange={(e) => onChange({ x: Number(e.target.value) })} /></label>
+        <label>Vertical <input type="range" min={0} max={100} value={panel.y} disabled={locked} onChange={(e) => onChange({ y: Number(e.target.value) })} /></label>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-pop" disabled={locked || panel.scene.trim().length < 8} onClick={onRegenerate}><RefreshCw className="h-4 w-4" />{panel.image ? "Regenerar esta viñeta" : "Generar esta viñeta"}</button>
+        {!!panel.previous?.length && <button type="button" className="btn-sun" disabled={locked} onClick={onRestore}><Undo2 className="h-4 w-4" />Restaurar anterior</button>}
+      </div>
+    </div>
+  );
+}
+
+function ImagePageControls({ page, panelCount, locked, onChange, onRegenerate }: {
+  page: ImagePage; panelCount: number; locked: boolean; onChange: (fn: (p: ImagePage) => ImagePage) => void; onRegenerate: () => void;
+}) {
+  const set = (key: "lettering" | "x" | "y", j: number, v: string | number) =>
+    onChange((p) => { const next = [...(p[key] as (string | number)[])]; next[j] = v; return { ...p, [key]: next }; });
+  return (
+    <div className="space-y-2 rounded-lg border-2 border-ink p-3">
+      {page.cover === "front" ? (
+        <label className="block font-semibold">Título en portada
+          <input className="block w-full rounded border p-2" maxLength={120} disabled={locked} value={page.title || ""} onChange={(e) => onChange((p) => ({ ...p, title: e.target.value }))} />
+        </label>
+      ) : !page.cover && (
+        <>
+          <h3 className="font-bold">Diálogos de la página (imagen completa)</h3>
+          {Array.from({ length: panelCount }, (_, j) => (
+            <label key={j} className="block text-sm">Viñeta {j + 1}
+              <textarea disabled={locked} maxLength={140} rows={2} className="block w-full rounded border p-2" value={page.lettering[j] || ""} onChange={(e) => set("lettering", j, e.target.value)} />
+              <span>Vertical</span> <input type="range" min={0} max={100} value={page.y[j] ?? 8} onChange={(e) => set("y", j, Number(e.target.value))} />
+              <span> Horizontal</span> <input type="range" min={0} max={20} value={page.x[j] ?? 9} onChange={(e) => set("x", j, Number(e.target.value))} />
+            </label>
+          ))}
+        </>
+      )}
+      {page.prompt && <button type="button" className="btn-sun" disabled={locked} onClick={onRegenerate}><RefreshCw className="h-4 w-4" />Regenerar esta página</button>}
+    </div>
+  );
+}
+
+/** Lector tipo libro: portada sola, luego páginas en pares (como un libro abierto). */
+function BookReader({ pages, format, panelCount, title, onClose, onDownload }: {
+  pages: BookPage[]; format: PrintFormat; panelCount: PanelCount; title: string; onClose: () => void; onDownload: () => void;
+}) {
+  // Pliegos: [0] sola (portada), luego [1,2], [3,4]…
+  const spreads: number[][] = pages.length ? [[0], ...Array.from({ length: Math.ceil((pages.length - 1) / 2) }, (_, k) => [1 + k * 2, 2 + k * 2].filter((i) => i < pages.length))] : [];
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") setAt((a) => Math.min(spreads.length - 1, a + 1));
+      if (e.key === "ArrowLeft") setAt((a) => Math.max(0, a - 1));
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [spreads.length, onClose]);
+  if (!spreads.length) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#101f44] p-3 text-white">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-display text-2xl">{title}</h2>
+        <div className="flex gap-2">
+          <button type="button" className="btn-sun" onClick={onDownload}><Download className="h-4 w-4" />PDF</button>
+          <button type="button" className="btn-sun" aria-label="Cerrar lector" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center gap-1 py-3">
+        {spreads[at].map((i) => (
+          <div key={pages[i].id} className="h-full max-w-[48%]" style={{ aspectRatio: `${PAGE_SIZE[format][0]} / ${PAGE_SIZE[format][1]}` }}>
+            <PagePreview page={pages[i]} format={format} panelCount={panelCount} onPick={() => {}} />
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center justify-center gap-4">
+        <button type="button" className="btn-sun" disabled={at === 0} onClick={() => setAt(at - 1)} aria-label="Página anterior"><ChevronLeft className="h-5 w-5" /></button>
+        <span>{spreads[at].map((i) => i + 1).join("–")} de {pages.length}</span>
+        <button type="button" className="btn-sun" disabled={at === spreads.length - 1} onClick={() => setAt(at + 1)} aria-label="Página siguiente"><ChevronRight className="h-5 w-5" /></button>
+      </div>
+    </div>
+  );
 }
