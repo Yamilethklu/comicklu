@@ -111,7 +111,9 @@ export async function createApp(options: { serverless?: boolean } = {}) {
     app.get("/media/:name", async (req, res) => {
       if (!localPathFromUrl(`/media/${req.params.name}`)) return void res.sendStatus(404);
       const signedUrl = await signedObjectUrl(String(req.params.name));
-      if (process.env.VERCEL) {
+      // ?stream=1: respaldo para exportar en canvas cuando el navegador no acepta la imagen redirigida
+      // (sin cabeceras CORS); se sirve desde el mismo origen y nunca «contamina» el canvas.
+      if (process.env.VERCEL && req.query.stream !== "1") {
         res.setHeader("Cache-Control", "private, no-store");
         return void res.redirect(302, signedUrl);
       }

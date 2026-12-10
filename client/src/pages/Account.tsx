@@ -6,7 +6,7 @@ import { api, errMsg } from "@/lib/api";
 import { allowNativeCheckout, openExternal } from "@/lib/native";
 import { useConfig, useMe } from "@/lib/hooks";
 import { Page, ErrorNote } from "@/components/Layout";
-import { PLANS, METRIC_LABEL, formatLimit, isUnlimited, type Metric } from "@shared/plans";
+import { PLANS, METRIC_LABEL, formatLimit, formatUsage, isUnlimited, type Metric } from "@shared/plans";
 import type { CreditPackage, CreditBalance } from "@/lib/types";
 
 const STATUS: Record<string, string> = {
@@ -228,7 +228,7 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
   const pct = limit === 0 || isUnlimited(limit) ? 0 : Math.min(100, (used / limit) * 100);
   return (
     <div>
-      <div className="flex justify-between text-sm font-bold"><span>{label}</span><span>{limit === 0 ? "No incluido" : `${used} / ${formatLimit(limit)}`}</span></div>
+      <div className="flex justify-between text-sm font-bold"><span>{label}</span><span>{limit === 0 ? "No incluido" : formatUsage(used, limit, " / ")}</span></div>
       <div className="mt-1 h-3 overflow-hidden rounded-full border-2 border-ink bg-white" role="progressbar" aria-valuenow={used} aria-valuemin={0} aria-valuemax={limit} aria-label={label}>
         <div className={`h-full ${pct >= 100 ? "bg-pop" : "bg-zap"}`} style={{ width: `${pct}%` }} />
       </div>

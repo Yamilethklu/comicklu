@@ -46,7 +46,7 @@ export default function Dashboard() {
               <div className="h-3 overflow-hidden rounded-full border-2 border-ink bg-white">
                 <div className={`h-full ${(me.comics ?? 0) >= me.limits.comics ? "bg-pop" : "bg-mint"}`} style={{ width: `${isUnlimited(me.limits.comics) ? 0 : Math.min(100, ((me.comics ?? 0) / me.limits.comics) * 100)}%` }} />
               </div>
-              <p className="mt-1 text-xs font-semibold text-ink/70">{me.comics ?? 0} de {formatLimit(me.limits.comics)} cómics en tu plan</p>
+              <p className="mt-1 text-xs font-semibold text-ink/70">{isUnlimited(me.limits.comics) ? "Cómics ilimitados en tu cuenta" : `${me.comics ?? 0} de ${me.limits.comics} cómics en tu plan`}</p>
             </div>
           )}
         </div>
