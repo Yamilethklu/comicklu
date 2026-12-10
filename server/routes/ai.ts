@@ -7,7 +7,7 @@ import { assets, comics } from "../../shared/schema";
 import { requireAuth } from "../auth";
 import { aiEnabled } from "../env";
 import { generateImage, generateImageWithReference, referenceImageEnabled, generateJson, generateVoice, type VoiceName } from "../ai";
-import { consume, currentMonth, effectivePlan } from "../usage";
+import { consume, currentMonth, effectivePlan, once } from "../usage";
 import { saveBuffer } from "../files";
 import { httpError } from "../ssrf";
 import { STYLES } from "../../shared/plans";
@@ -20,6 +20,12 @@ aiRouter.use(rateLimit({
   validate: { keyGeneratorIpFallback: false },
   message: { message: "Vas muy rápido. Espera un minuto." },
 }));
+
+/** Errores 4xx propios (p. ej. cupo de referencias agotado) se devuelven tal cual, ya reembolsados. */
+function isClientError(e: unknown): boolean {
+  const status = (e as { status?: number })?.status;
+  return typeof status === "number" && status >= 400 && status < 500;
+}
 
 function requireAi() {
   if (!aiEnabled()) throw httpError(503, "La IA no está activada en este servidor.");
@@ -91,10 +97,10 @@ async function reserveReference(userId: string): Promise<() => Promise<void>> {
     RETURNING count
   `);
   if (rows.rows.length === 0) throw httpError(402, "Premium incluye 20 generaciones mensuales con personaje de referencia.");
-  return async () => {
+  return once(async () => {
     await db.execute(sql`UPDATE usage SET count = GREATEST(count - 1, 0)
       WHERE user_id = ${userId} AND month = ${month} AND metric = ${metric}`);
-  };
+  });
 }
 
 // ---------- Imagen ----------
@@ -133,7 +139,7 @@ aiRouter.post("/image", async (req, res) => {
     if (referenceUrl) refundReference = (req.user!.role === "admin" ? async () => {} : await reserveReference(req.user!.id));
     const prompt = `${STYLES[b.style].prompt}. ${b.prompt}.${b.palette ? ` Color palette: ${b.palette}.` : ""} No text, no captions, no speech bubbles, no watermarks.`;
     const { buf, ext } = referenceUrl
-      ? await generateImageWithReference(prompt + characterPrompt, b.orientation, referenceUrl)
+      ? await generateImageWithReference(prompt, b.orientation, referenceUrl, characterPrompt.trim())
       : await generateImage(prompt, b.orientation);
     const url = await saveBuffer(buf, ext);
     await db.insert(assets).values({ userId: req.user!.id, type: "image", url, prompt: b.prompt });
@@ -142,6 +148,7 @@ aiRouter.post("/image", async (req, res) => {
     await refund();
     if (refundReference) await refundReference();
     console.error("[ai/image]", (e as Error).message);
+    if (isClientError(e)) throw e;
     throw httpError(502, "No se pudo generar la imagen. Intenta de nuevo; no se descontó de tu plan.");
   }
 });
@@ -192,6 +199,7 @@ aiRouter.post("/page", async (req, res) => {
     await refund();
     if (refundReference) await refundReference();
     console.error("[ai/page]", (e as Error).message);
+    if (isClientError(e)) throw e;
     throw httpError(502, "No se pudo generar la página. No se descontó de tu plan.");
   }
 });

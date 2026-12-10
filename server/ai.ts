@@ -8,6 +8,7 @@ import { env } from "./env";
 import { sniffImage } from "./files";
 import { signedObjectUrl, cloudStorageEnabled } from "./cloud-storage";
 import { runFfmpeg } from "./video";
+import { clampPrompt, modelDimension, prepareReferenceImage, referencePrompt, sanitizeProviderError } from "./reference-image";
 
 /**
  * Capa de IA con proveedores intercambiables y respaldo automático.
@@ -259,9 +260,9 @@ async function cloudflareImage(prompt: string, o: Orientation): Promise<ImageRes
   const [width,height] = SIZES[o];
   const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
     method:"POST", headers:{"content-type":"application/json",authorization:"Bearer "+process.env.CLOUDFLARE_AI_TOKEN},
-    body:JSON.stringify({prompt,width,height,steps:4}), signal:AbortSignal.timeout(40000)
+    body:JSON.stringify({prompt:clampPrompt(prompt),width,height,steps:4}), signal:AbortSignal.timeout(40000)
   });
-  if (!res.ok) throw new Error("Cloudflare imagen HTTP "+res.status);
+  if (!res.ok) throw new Error(`Cloudflare imagen HTTP ${res.status} (${sanitizeProviderError(await res.text().catch(() => ""))})`);
   if (res.headers.get("content-type")?.startsWith("image/")) return asImage(Buffer.from(await res.arrayBuffer()));
   const data = await res.json();
   if (typeof data.result?.image !== "string") throw new Error("Cloudflare no devolvió imagen");
@@ -286,7 +287,7 @@ export async function generateImage(prompt: string, orientation: Orientation): P
 export function referenceImageEnabled(): boolean {
   return env.aiProvider === "openai" ? !!env.openaiKey : env.aiProvider !== "off" && (!!(process.env.CLOUDFLARE_AI_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) || (env.pollinations.enabled && !!env.pollinations.key));
 }
-export async function generateImageWithReference(prompt: string, orientation: Orientation, referenceUrl: string): Promise<ImageResult> {
+export async function generateImageWithReference(prompt: string, orientation: Orientation, referenceUrl: string, identity?: string): Promise<ImageResult> {
   if (env.aiProvider === "off") throw new Error("La IA está desactivada");
   if (!referenceImageEnabled()) throw new Error("No hay proveedor de referencias configurado.");
   if (!cloudStorageEnabled()) throw new Error("La referencia requiere Supabase Storage privado.");
@@ -299,14 +300,22 @@ export async function generateImageWithReference(prompt: string, orientation: Or
   const imageType = sniffImage(bytes);
   if (!imageType || !["png", "jpg", "webp"].includes(imageType.ext)) throw new Error("Referencia no admitida.");
   if (env.aiProvider !== "openai" && process.env.CLOUDFLARE_AI_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) {
+    // Cloudflare exige referencias menores de 512×512: se reescalan siempre (causa del HTTP 400).
+    const ref = await prepareReferenceImage(bytes);
     const body = new FormData();
-    body.append("input_image_0", new Blob([new Uint8Array(bytes)], {type:imageType.mime}), "reference."+imageType.ext);
-    body.append("prompt", "REFERENCE CHARACTER LOCK: Preserve the complete character design from the supplied image, including head silhouette, all attached appendages, foliage, accessories, body proportions, colors, textures and distinctive features. Never remove, replace or merge character features into the background. If the reference is a palm-tree character, its full crown of green palm fronds and coconuts must remain physically attached to its head and clearly visible, with enough framing space above it. Create a NEW illustration, not a copy or crop of the reference. Use the reference ONLY for character identity, not its pose, framing, props or background. The requested scene controls the camera, action, environment and artistic rendering. Keep the complete character visible when the scene allows; never substitute a white studio background unless explicitly requested. Include products only when the scene calls for them. Preserve product packaging appearance where present. Scene: "+prompt);
-    const [width,height] = SIZES[orientation];
-    body.append("width", String(width));
-    body.append("height", String(height));
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-2-klein-4b`, {method:"POST",headers:{authorization:"Bearer "+process.env.CLOUDFLARE_AI_TOKEN},body,signal:AbortSignal.timeout(40000)});
-    if (!res.ok) throw new Error("Cloudflare reference HTTP "+res.status);
+    body.append("prompt", referencePrompt(prompt, identity));
+    body.append("input_image_0", new Blob([new Uint8Array(ref.buf)], { type: ref.mime }), "reference." + ref.ext);
+    const [width, height] = SIZES[orientation];
+    body.append("width", String(modelDimension(width)));
+    body.append("height", String(modelDimension(height)));
+    const model = process.env.CLOUDFLARE_REFERENCE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
+    // fetch genera Content-Type multipart/form-data con boundary a partir de FormData; no fijarlo a mano.
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, { method: "POST", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_AI_TOKEN }, body, signal: AbortSignal.timeout(40000) });
+    if (!res.ok) {
+      const detail = sanitizeProviderError(await res.text().catch(() => ""));
+      console.warn(`[ai/reference] Cloudflare HTTP ${res.status} ref=${ref.width}x${ref.height} out=${modelDimension(width)}x${modelDimension(height)} detalle=${detail}`);
+      throw new Error(`Cloudflare reference HTTP ${res.status} (${detail})`);
+    }
     if (res.headers.get("content-type")?.startsWith("image/")) return asImage(Buffer.from(await res.arrayBuffer()));
     const data = await res.json();
     if (typeof data.result?.image !== "string") throw new Error("Cloudflare reference: respuesta sin imagen");

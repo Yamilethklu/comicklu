@@ -7,7 +7,7 @@ import { users, stripeEvents, comics, panels, pdfOrders } from "../../shared/sch
 import { requireAuth, publicUser } from "../auth";
 import { env, stripeEnabled, checkoutEnabled } from "../env";
 import { getStripe, priceFor, ensureCustomer, applySubscription, syncCustomer } from "../stripe";
-import { refreshUser } from "../usage";
+import { refreshUser, reservePdfExport } from "../usage";
 import { recordCreditPayment } from "./credits";
 
 export const billingRouter = Router();
@@ -33,6 +33,33 @@ async function recordPdfPayment(s: Stripe.Checkout.Session): Promise<void> {
 }
 
 const pdfComicId = z.coerce.number().int().positive();
+
+/**
+ * Autoriza una descarga PDF incluida en el plan (Gratis 2, Pro 8, Premium 15 al mes).
+ * La usan ambos editores (Estudio y Generador por capítulos). `key` identifica un intento
+ * de exportación: si el navegador falla y reintenta con la misma clave no se descuenta otra vez.
+ * Vista previa y JSON no pasan por aquí. Nunca se cobran excedentes automáticamente.
+ */
+billingRouter.post("/pdf/reserve", requireAuth, async (req, res) => {
+  const b = z.object({
+    key: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/, "Clave de exportación inválida."),
+    source: z.enum(["studio", "generator"]),
+    comicId: pdfComicId.optional(),
+  }).parse(req.body);
+  if (b.comicId) {
+    const [comic] = await db.select({ id: comics.id }).from(comics)
+      .where(and(eq(comics.id, b.comicId), eq(comics.userId, req.user!.id)));
+    if (!comic) return res.status(404).json({ message: "Historieta no encontrada." });
+  }
+  const r = await reservePdfExport(req.user!, b.key, b.source, b.comicId);
+  if (!r.ok) {
+    return res.status(402).json({
+      message: `Usaste tus ${r.limit} descargas PDF de este mes. Mejora tu plan o espera al próximo mes.`,
+      used: r.used, limit: r.limit,
+    });
+  }
+  res.json(r);
+});
 
 /** Precio único, visible antes de cobrar; no tocar las cuotas de generación. */
 billingRouter.get("/pdf/config", (_req, res) => {

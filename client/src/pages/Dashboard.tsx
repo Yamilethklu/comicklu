@@ -6,7 +6,7 @@ import { api, errMsg, ApiError } from "@/lib/api";
 import { mediaUrl } from "@/lib/native";
 import { useMe } from "@/lib/hooks";
 import { Page, ErrorNote } from "@/components/Layout";
-import { STYLES } from "@shared/plans";
+import { STYLES, formatLimit, isUnlimited } from "@shared/plans";
 
 interface Row { id: number; title: string; style: keyof typeof STYLES; updatedAt: string; coverUrl: string | null; synopsis: string }
 
@@ -44,9 +44,9 @@ export default function Dashboard() {
           {me?.limits && (
             <div className="mt-2 w-64" role="group" aria-label="Cómics usados en tu plan">
               <div className="h-3 overflow-hidden rounded-full border-2 border-ink bg-white">
-                <div className={`h-full ${(me.comics ?? 0) >= me.limits.comics ? "bg-pop" : "bg-mint"}`} style={{ width: `${Math.min(100, ((me.comics ?? 0) / me.limits.comics) * 100)}%` }} />
+                <div className={`h-full ${(me.comics ?? 0) >= me.limits.comics ? "bg-pop" : "bg-mint"}`} style={{ width: `${isUnlimited(me.limits.comics) ? 0 : Math.min(100, ((me.comics ?? 0) / me.limits.comics) * 100)}%` }} />
               </div>
-              <p className="mt-1 text-xs font-semibold text-ink/70">{me.comics ?? 0} de {me.limits.comics} cómics en tu plan</p>
+              <p className="mt-1 text-xs font-semibold text-ink/70">{me.comics ?? 0} de {formatLimit(me.limits.comics)} cómics en tu plan</p>
             </div>
           )}
         </div>
